@@ -1,18 +1,22 @@
 # Reusable workflow: screenshot a client UI release at phone and desktop width
 # so a pull request can be reviewed without running anything. Called from the
-# client UI repository's CI at the tag matching its installed SDK version:
+# client UI repository's CI at the tag matching its installed SDK version
+# (`npx illustrata-check sync` keeps the tag in step):
 #
 #   jobs:
 #     screenshots:
 #       if: github.event_name == 'pull_request'
-#       uses: Illustration-innovators/client-sdk/.github/workflows/pr-screenshots.yml@v0.2.0
+#       uses: Illustration-innovators/client-sdk/.github/workflows/pr-screenshots.yml@v0.4.0
 #       permissions:
 #         contents: read
 #       with:
 #         products: tests/fixtures/products.json   # optional
+#         tool-dir: tools/<tool>                   # optional, multi-tool repositories
 #
 # The caller lists `playwright` as a dev dependency. Screenshots are uploaded
-# as the `screenshots` artifact and listed in the run summary. The job has
+# as the `screenshots` artifact (`screenshots-<tool dir>` for a tool in a
+# subdirectory, so one call per tool does not collide) and listed in the run
+# summary. The job has
 # read-only permissions and no secrets; every request the page makes is
 # answered locally, so nothing reaches the network.
 name: Client UI screenshots
@@ -20,6 +24,10 @@ name: Client UI screenshots
 on:
   workflow_call:
     inputs:
+      tool-dir:
+        description: Directory holding calculator.manifest.json.
+        type: string
+        default: "."
       products:
         description: Optional JSON file of host-shaped products; one screenshot set per product.
         type: string
@@ -54,28 +62,43 @@ jobs:
         run: npx --no-install playwright install --with-deps chromium
       - name: Screenshots
         env:
+          TOOL_DIR: ${{ inputs.tool-dir }}
           PRODUCTS: ${{ inputs.products }}
           WIDTHS: ${{ inputs.widths }}
         run: |
           if [ -n "$PRODUCTS" ]; then
-            npx --no-install illustrata-check screenshots --products "$PRODUCTS" --widths "$WIDTHS" --out screenshots
+            npx --no-install illustrata-check screenshots --dir "$TOOL_DIR" --products "$PRODUCTS" --widths "$WIDTHS" --out screenshots
           else
-            npx --no-install illustrata-check screenshots --widths "$WIDTHS" --out screenshots
+            npx --no-install illustrata-check screenshots --dir "$TOOL_DIR" --widths "$WIDTHS" --out screenshots
           fi
+      - name: Artifact name
+        id: artifact
+        env:
+          TOOL_DIR: ${{ inputs.tool-dir }}
+        run: |
+          dir="${TOOL_DIR#./}"
+          dir="${dir%/}"
+          if [ -z "$dir" ] || [ "$dir" = "." ]; then
+            name=screenshots
+          else
+            name="screenshots-$(printf '%s' "$dir" | tr -c 'A-Za-z0-9._-' '-')"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: upload
         with:
-          name: screenshots
+          name: ${{ steps.artifact.outputs.name }}
           path: screenshots/
           retention-days: 14
       - name: Summary
         env:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
         run: |
           {
             echo "### Release screenshots"
             echo
-            echo "Download: [screenshots]($ARTIFACT_URL)"
+            echo "Download: [$ARTIFACT_NAME]($ARTIFACT_URL)"
             echo
             for file in screenshots/*.png; do echo "- $(basename "$file")"; done
           } >> "$GITHUB_STEP_SUMMARY"

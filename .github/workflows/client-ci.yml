@@ -1,0 +1,210 @@
+# Reusable workflow: the whole CI of a client UI repository, so a client
+# repository's own ci.yml stays a few lines and every client gets CI fixes
+# through an SDK upgrade. Called at the tag matching the installed SDK version
+# (`npx illustrata-check sync` keeps the tag in step):
+#
+#   name: CI
+#   on:
+#     push:
+#       branches: [main]
+#     pull_request:
+#   permissions:
+#     contents: read
+#   jobs:
+#     ci:
+#       uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.4.0
+#       permissions:
+#         contents: read
+#
+# It finds the tools itself (`illustrata-check tools`): the repository root
+# when it holds calculator.manifest.json, otherwise every tools/<tool>/ with
+# one. Jobs:
+#   verify       npm run ci, `illustrata-check sync --strict`, and a guard that
+#                fails while a tool keeps the template's clientKey "example"
+#                (a GitHub template repository itself is exempt)
+#   tool         per tool: boundaries, manifest validation, release build and
+#                smoke test
+#   removal      per tool and product folder (<tool>/src/products/<product>/):
+#                the tool still works without that product. Skipped when no
+#                tool has product folders
+#   screenshots  pull requests only, per tool: PNGs at phone and desktop width,
+#                for the products in illustrata.config `checks.smoke.products`
+#                (needs `playwright` as a dev dependency)
+#
+# Every job has read-only permissions, no secrets and no cloud credentials.
+name: Client UI CI
+
+on:
+  workflow_call:
+    inputs:
+      tools:
+        description: JSON array of tool directories, for example ["tools/quotes"]. Empty finds them.
+        type: string
+        default: ""
+      node-version:
+        type: string
+        default: "22"
+      screenshots:
+        description: Screenshot each tool on pull requests.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, tests, SDK sync, template setup
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tools: ${{ steps.tools.outputs.tools }}
+      removal: ${{ steps.tools.outputs.removal }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Find tools and product folders
+        id: tools
+        env:
+          TOOLS: ${{ inputs.tools }}
+        run: |
+          tools=$(npx --no-install illustrata-check tools --json --tools "$TOOLS")
+          removal=$(npx --no-install illustrata-check tools --json --products --tools "$TOOLS")
+          echo "Tools: $tools"
+          echo "Removal checks: $removal"
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
+          echo "removal=$removal" >> "$GITHUB_OUTPUT"
+      - name: Template setup done
+        env:
+          TOOLS: ${{ inputs.tools }}
+          ILLUSTRATA_IS_TEMPLATE: ${{ github.event.repository.is_template }}
+        run: npx --no-install illustrata-check template-guard --tools "$TOOLS"
+      - run: npm run ci
+      - name: Workflow references and AGENTS.md match the installed SDK
+        run: npx --no-install illustrata-check sync --strict
+
+  tool:
+    name: "${{ matrix.tool }}: boundaries, manifest, release smoke test"
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.verify.outputs.tools) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Import boundaries
+        env:
+          TOOL_DIR: ${{ matrix.tool }}
+        run: npx --no-install illustrata-check boundaries --dir "$TOOL_DIR"
+      - name: Manifest
+        env:
+          TOOL_DIR: ${{ matrix.tool }}
+        run: npx --no-install illustrata-release validate --dir "$TOOL_DIR"
+      - name: Release build and smoke test
+        env:
+          TOOL_DIR: ${{ matrix.tool }}
+        run: npx --no-install illustrata-check release --dir "$TOOL_DIR"
+
+  removal:
+    name: "${{ matrix.tool }} works without ${{ matrix.product }}"
+    needs: verify
+    # An empty matrix is an error in GitHub Actions, so skip the job instead.
+    if: needs.verify.outputs.removal != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.verify.outputs.removal) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Remove the product and check the rest still works
+        env:
+          TOOL_DIR: ${{ matrix.tool }}
+          PRODUCT: ${{ matrix.product }}
+        run: npx --no-install illustrata-check removal "$PRODUCT" --dir "$TOOL_DIR"
+
+  screenshots:
+    name: "${{ matrix.tool }}: release screenshots"
+    needs: verify
+    if: github.event_name == 'pull_request' && inputs.screenshots
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.verify.outputs.tools) }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Install Chromium
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Screenshots
+        env:
+          TOOL_DIR: ${{ matrix.tool }}
+        run: npx --no-install illustrata-check screenshots --dir "$TOOL_DIR" --out screenshots
+      # Same names as pr-screenshots.yml: "screenshots" for a root tool,
+      # "screenshots-<tool dir>" otherwise, so the matrix jobs do not collide.
+      - name: Artifact name
+        id: artifact
+        env:
+          TOOL_DIR: ${{ matrix.tool }}
+        run: |
+          dir="${TOOL_DIR#./}"
+          dir="${dir%/}"
+          if [ -z "$dir" ] || [ "$dir" = "." ]; then
+            name=screenshots
+          else
+            name="screenshots-$(printf '%s' "$dir" | tr -c 'A-Za-z0-9._-' '-')"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: screenshots/
+          retention-days: 14
+      - name: Summary
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
+        run: |
+          {
+            echo "### Release screenshots: $ARTIFACT_NAME"
+            echo
+            echo "Download: [$ARTIFACT_NAME]($ARTIFACT_URL)"
+            echo
+            for file in screenshots/*.png; do echo "- $(basename "$file")"; done
+          } >> "$GITHUB_STEP_SUMMARY"

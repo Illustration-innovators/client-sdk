@@ -29,10 +29,13 @@ them.
 | `illustrata-release build` | Builds `widget.js`, `assets/calculator.json` and `release.json` under `dist/widget-releases/<embedType>/<releaseId>/` |
 | `illustrata-release publish` | Uploads one built release to the staging bucket, write-once, `release.json` last (CI only) |
 | `illustrata-check release` | Builds the release and mounts it in a simulated browser: Shadow DOM, stylesheet, no uncaught errors |
-| `create-client-ui <clientKey>` | Writes a new client UI repository pinned to this SDK version: `npx -p @illustrata/client-sdk create-client-ui acme` |
 | `illustrata-check screenshots` | Builds the release and saves a full-page PNG per product at phone and desktop width in Chromium (needs `playwright` as a dev dependency) |
-| `illustrata-check boundaries` | Import rules: the template never imports a product, products never import each other |
+| `illustrata-check boundaries` | Import rules: the template never imports a product, products never import each other; with `--dir`, tools import only `shared/` and never each other |
 | `illustrata-check removal <product>` | Deletes a product module and proves the UI still typechecks, tests and builds |
+| `--dir <tool dir>` | On `illustrata-release validate`/`build` and `illustrata-check boundaries`/`removal`/`release`/`screenshots`: run for one tool of a multi-tool repository (`tools/<tool>/`). Without it the tool is the repository root |
+| `illustrata-check tools [--json] [--products]` | Lists the repository's tool directories (`.` for a root tool, else `tools/<tool>`); `--products` pairs each with its product folders. The CI matrices come from it |
+| `illustrata-check template-guard` | Fails while a tool keeps the template's placeholder clientKey `example` (setup script not run); a template repository passes `--template` |
+| `illustrata-check doctor [--online]` | Setup preflight: manifests, CI and release workflows per tool, CODEOWNERS, `.gitignore`, `.env.local`. `--online` also checks the SDK version on npm and, through the GitHub CLI, the repository variables, environment and ruleset. Exits 1 when something is missing |
 | `illustrata-check sync` | The SDK workflow references and AGENTS.md shared section match the installed SDK |
 | `illustrata-check drift <dir>` | The SDK runtime matches another copy of it (the calculators repository's, until it migrates) |
 | `illustrata-sdk upgrade <version>` | Installs an exact SDK version and updates the workflow reference and AGENTS.md together |
@@ -54,9 +57,17 @@ compiles it into every release.
 
 ## Setting up a client repository
 
-See [docs/CLIENT_REPO_SETUP.md](docs/CLIENT_REPO_SETUP.md). In short: an
-`illustrata.config.ts` with the repository's build plugins, a ten-line release
-workflow that calls this repository's
+A new client UI repository starts as a copy of the private template repository
+`Illustration-innovators/client-ui-template` (Illustrata grants access): use
+the template, `npm install`, `npm run init`, `npm run check`, commit (with
+`package-lock.json`), Illustrata adds the repository's publish role, then
+apply the GitHub settings. See
+[docs/CLIENT_REPO_SETUP.md](docs/CLIENT_REPO_SETUP.md), which also covers
+converting an existing repository. A finished repository has an
+`illustrata.config.ts` with its build plugins, a ten-line CI workflow that
+calls this repository's [`client-ci.yml`](.github/workflows/client-ci.yml)
+(verify, per-tool checks, product removal, pull request screenshots), a
+release workflow with one job per tool calling
 [`publish-release.yml`](.github/workflows/publish-release.yml), a GitHub
 environment and variables, a ruleset on `main`, and the shared AGENTS.md
 section from `npx illustrata-sdk sync`.
@@ -88,7 +99,7 @@ repositories pin an exact version and upgrade deliberately.
 | [docs/HOST_CONTRACT.md](docs/HOST_CONTRACT.md) | What a client UI receives from the host and may do |
 | [docs/RELEASE_PATH.md](docs/RELEASE_PATH.md) | From merge to production, and who does what |
 | [docs/PORTAL_SETUP.md](docs/PORTAL_SETUP.md) | Configuring a client's products and tools in the admin portal |
-| [docs/CLIENT_REPO_SETUP.md](docs/CLIENT_REPO_SETUP.md) | Setting up or converting a client UI repository |
+| [docs/CLIENT_REPO_SETUP.md](docs/CLIENT_REPO_SETUP.md) | Starting a client UI repository from the template, or converting one |
 | [docs/AGENTS_SHARED.md](docs/AGENTS_SHARED.md) | The shared section every client repository's AGENTS.md carries |
 | [docs/VERIFICATION.md](docs/VERIFICATION.md) | Evidence that the builder matches the calculators repository byte for byte |
 | [AGENTS.md](AGENTS.md) | Rules for changing this repository |
