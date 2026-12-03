@@ -1,5 +1,70 @@
 # @illustrata/client-sdk
 
+## 0.4.0
+
+### Minor Changes
+
+- dc6b2f9: Add the reusable CI workflow `client-ci.yml` and `illustrata-check doctor`.
+  A client repository's `ci.yml` now calls `client-ci.yml` (about ten lines)
+  instead of copying the CI: it finds the tools (`illustrata-check tools`, the
+  root or every `tools/<tool>/`), runs `npm run ci`, `illustrata-check sync
+--strict` and a template guard (`illustrata-check template-guard`: fails while a
+  tool keeps the template's clientKey `example`, unless the repository is a
+  GitHub template), then per tool the boundaries check, manifest validation and
+  release smoke test, a removal check per product folder, and screenshots on pull
+  requests. `illustrata-check doctor` is a setup preflight (manifests, the CI and
+  per-tool release workflows, CODEOWNERS, `.gitignore`, `.env.local`; with
+  `--online`, the SDK version on npm and the repository's variables, environment
+  and ruleset through the GitHub CLI). `illustrata-check sync` already keeps the
+  `client-ci.yml@v<version>` reference in step. `boundaries --dir .` now checks
+  exactly like `boundaries` without `--dir`.
+- dc6b2f9: Support several tools in one client repository (`tools/<tool>/` with a
+  root `shared/` folder). `illustrata-check boundaries`, `removal`, `release`
+  and `screenshots` take `--dir <tool dir>`: the tool's config is used before
+  the root one, `checks` paths resolve from the tool, and `removal` runs the
+  boundaries check and build for that tool. With `--dir`, the boundaries check
+  adds a `shared` zone (any tool zone except `contract` may import it; it imports
+  only itself and is checked too) and still forbids importing another tool.
+  `publish-release.yml` names its artifact after `tool-dir`, so one workflow run
+  can publish several tools, and `pr-screenshots.yml` gains a `tool-dir` input.
+  Without `--dir` every command behaves as before; release bytes and format are
+  unchanged.
+- dc6b2f9: Remove the `create-client-ui` command and its starter files (`templates/client-ui/`).
+  This removes a published bin: `npx -p @illustrata/client-sdk create-client-ui`
+  no longer works. New client UI repositories start from the GitHub template
+  repository `Illustration-innovators/client-ui-template` instead ("Use this
+  template", then `npm install` and `npm run init`); `docs/CLIENT_REPO_SETUP.md`
+  is rewritten around it and still covers converting an existing repository and
+  adopting `client-ci.yml`. Existing client repositories are unaffected: they
+  never depended on the bin at runtime, and the runtime, builder and release bytes
+  are unchanged.
+- dc6b2f9: Move the generic client UI rules into the shared AGENTS.md section
+  (`docs/AGENTS_SHARED.md`): repository layouts (one tool at the root, or
+  `tools/<tool>/` with `shared/`), the import zone table including `shared`,
+  product module rules, more host contract detail (theme tokens, container
+  queries, `shadowPropertyFallback()`, head-writing style libraries, per-tool
+  Tailwind sources), delivery modes and saved cases, the placeholder contract
+  policy, UI review markers and state bridge, pull request rules and where to
+  read the SDK docs. A client repository's own AGENTS.md section can then hold
+  only client-specific facts. Run `npx illustrata-sdk sync` after upgrading;
+  documentation only, release bytes are unchanged.
+
+### Patch Changes
+
+- dc6b2f9: `illustrata-release build` and `illustrata-check release` in a repository with
+  no commits now say "A release build needs at least one commit: the release
+  records its source commit. Commit first." instead of git's raw `ambiguous
+argument 'HEAD'` error. Commit resolution, `GITHUB_SHA` precedence and release
+  bytes are unchanged.
+- 6912980: Document staging live Hosted Tool reviews, real calculation access and review-only state restoration without changing runtime or release formats.
+- 36e7f08: Document optional synthetic UI review authoring: stable semantic markers,
+  versioned fixture/state contracts, access boundaries and scrolling/viewport
+  verification. Add shared agent guidance; the readiness checklist a new
+  repository starts with lives in the client UI template repository.
+  This documentation-only change does not alter the runtime, builder, manifest or
+  release bytes, and does not require existing client UIs to adopt the optional
+  review feature. Review creation requires support in the target platform.
+
 ## 0.3.0
 
 ### Minor Changes
