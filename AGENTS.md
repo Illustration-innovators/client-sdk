@@ -18,7 +18,7 @@ Read this file before changing anything.
 | `src/contract`, `src/products`, `src/preview`, `src/postcss`, `src/config.ts` | Types and helpers client repositories import | Breaking a type is a breaking change |
 | `.github/workflows/publish-release.yml` | Reusable workflow every client repository calls | Security-relevant |
 | `docs/AGENTS_SHARED.md` | Copied into every client repository's AGENTS.md | Changes what every client's agents are told |
-| `docs/UI_REVIEWS.md`, `templates/client-ui/docs/UI_REVIEWS.md` | Optional UI review authoring contract and starter readiness checklist | Keep platform compatibility and unimplemented scaffold work explicit |
+| `docs/UI_REVIEWS.md` | Optional UI review authoring contract (the starter readiness checklist lives in the `client-ui-template` repository) | Keep platform compatibility and unimplemented client work explicit |
 
 ## Rules
 
@@ -51,8 +51,9 @@ Read this file before changing anything.
   behaviour lives in that client's repository; platform behaviour in the
   Illustrata monorepo.
 - **UI review guidance.** Keep the fixture/event/marker contract in
-  `docs/UI_REVIEWS.md`, shared agent requirements in `docs/AGENTS_SHARED.md`,
-  and the starter checklist under `templates/client-ui/docs/`. Document
+  `docs/UI_REVIEWS.md` and shared agent requirements in `docs/AGENTS_SHARED.md`.
+  The starter checklist now lives in the template repository
+  (`client-ui-template`, `docs/UI_REVIEWS.md`), not in this package. Document
   platform prerequisites and distinguish generated guidance from implemented
   client review support. Do not change runtime or release contracts as part of
   a documentation-only update.

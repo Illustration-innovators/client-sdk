@@ -15,8 +15,7 @@
   "bin": {
     "illustrata-release": "bin/illustrata-release.mjs",
     "illustrata-check": "bin/illustrata-check.mjs",
-    "illustrata-sdk": "bin/illustrata-sdk.mjs",
-    "create-client-ui": "bin/create-client-ui.mjs"
+    "illustrata-sdk": "bin/illustrata-sdk.mjs"
   },
   "exports": {
     "./config": {
@@ -51,7 +50,6 @@
     "dist",
     "src/runtime",
     "src/contract",
-    "templates",
     "docs",
     "README.md",
     "CHANGELOG.md"

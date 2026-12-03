@@ -193,8 +193,8 @@ Before calling the UI review-ready:
 6. Save screenshots and walkthrough evidence with the PR. Review links are for
    feedback, not production activation or release approval.
 
-The starter repository includes this authoring checklist in its documentation;
-it does not generate product scenarios, a state bridge or portal review links.
+The client UI template repository includes this authoring checklist in its
+documentation; it does not generate product scenarios, a state bridge or portal review links.
 Those must be implemented and verified for the client UI. Updates to shared
 agent guidance arrive through an SDK release and `illustrata-sdk upgrade`/`sync`,
 not by manually changing generated sections in a client repository.

@@ -2,25 +2,105 @@
 
 This section is maintained in `@illustrata/client-sdk` (`docs/AGENTS_SHARED.md`)
 and copied here by `npx illustrata-sdk sync`. Do not edit it in this
-repository; CI fails when it drifts from the installed SDK.
+repository; CI fails when it drifts from the installed SDK. Keep only facts
+specific to this client outside it.
 
 ### What this repository is
 
-A client UI plug-in for the Illustrata platform. It builds into one browser
-bundle that the platform verifies, lets an admin select for an embed or Hosted
-Tool, and mounts for end users. The platform hands the bundle a `runtime`; the
-bundle renders products and calls the platform only through that runtime.
+A client UI plug-in for the Illustrata platform. Each tool builds into one
+browser bundle that the platform verifies, lets an admin select for an embed or
+Hosted Tool, and mounts for end users. The platform hands the bundle a
+`runtime`; the bundle renders products and calls the platform only through
+that runtime.
 
 | This repository owns | The Illustrata platform owns |
 | --- | --- |
 | Screens, layout, brand, copy | Clients, products, variants, Spark connections, mappings |
-| Product rules: fields, validation, payloads, results | API keys, embed tokens, allowed domains |
-| Its own tests, preview and design docs | SSO, sessions, saved cases, PDFs, logs |
-| | Hosting, release verification, selection, approval, rollback |
+| Core inputs every product shares | API keys, embed tokens, allowed domains |
+| Product modules: fields, validation, payloads, results, styles | Calling Spark, merging PDFs, request logging |
+| Module resolution rules (fail closed) | SSO/SAML, sessions, case storage, entitlements |
+| Its own tests, preview and design docs | Hosting, release verification, selection, approval, rollback |
 
 A task that needs anything in the right-hand column is platform work in the
 Illustrata monorepo. Do not approximate it here. Describe it under "Platform
 follow-ups" in the pull request and stop at the boundary.
+
+### Where to read more
+
+Read this file, `README.md`, then this repository's docs for the area you
+touch. SDK docs are in `node_modules/@illustrata/client-sdk/docs/`:
+`HOST_CONTRACT.md` (what the bundle receives and may do), `RELEASE_PATH.md`,
+`PORTAL_SETUP.md` (portal configuration), `UI_REVIEWS.md` and
+`CLIENT_REPO_SETUP.md` (setup, layouts). Platform documentation lives in the
+Illustrata monorepo for those with access. Never edit the SDK or the monorepo
+from a task here.
+
+### Repository layout
+
+- **One tool at the root:** `calculator.manifest.json`, `src/` and `tests/` at
+  the repository root. Commands run without `--dir`.
+- **Several tools:** each in `tools/<tool>/` with its own
+  `calculator.manifest.json` (its own release), `src/` and `tests/`; `shared/`
+  at the root holds brand tokens, theme and primitives. `package.json`,
+  `illustrata.config.ts` and `tsconfig.json` stay at the root (a tool's own
+  `illustrata.config.ts` wins). Pass `--dir tools/<tool>` to
+  `illustrata-release build` and `validate` and to `illustrata-check
+  boundaries`, `removal`, `release` and `screenshots`.
+
+Paths below (`src/`, the manifest) are relative to the tool directory.
+
+### Import zones
+
+`illustrata-check boundaries` (part of `npm run ci`) fails on a forbidden
+relative import. The zones exist so that any product, or any tool, can be
+deleted without touching the rest.
+
+| Zone | Path | May import |
+| --- | --- | --- |
+| contract | `src/contract/` | contract |
+| template | `src/template/` | template, contract, shared |
+| products-root | `src/products/*.ts(x)` except the registry | products-root, template, contract, shared |
+| registry | `src/products/registry.ts` | any product, products-root, template, contract, shared |
+| product | `src/products/<key>/` | its own folder, products-root, template, contract, shared |
+| root | `src/*.ts(x)` | root, registry, products-root, template, contract, shared, the manifest |
+| demo | `src/demo/` | anything; nothing outside demo imports demo |
+| shared | `shared/` (several-tools layout, checked with `--dir`) | shared only |
+
+- The template never imports a product: not a type, a constant or a results
+  component.
+- No product imports another product. If two products need the same thing, it
+  moves up into `src/template/` under a name with no product in it.
+- `src/products/registry.ts` is the only file that names product folders. Keep
+  one module per line ending in `// products/<key>`, with its import on its own
+  line; the removal check edits it mechanically.
+- In the several-tools layout a tool never imports another tool, and
+  `shared/` never imports a tool. Code two tools need moves into `shared/`.
+
+### Product module rules
+
+- **No default product.** `resolveProductModule` (`@illustrata/client-sdk/products`)
+  fails closed when no module, or more than one, supports a product's variant
+  kinds. Never add a fallback; the admin sees a configuration error.
+- **Modules are peers.** The first product built has no special status.
+- **Removal is a test.** `npx illustrata-check removal <key>` deletes a product
+  folder and runs typecheck, boundaries, tests and a release build without it.
+  Keep it green for every product.
+- **Selection is configuration.** A module is chosen by the product's variant
+  kinds or by an explicit product profile set in the portal. Never by product
+  name, slug or display text.
+- **One owner per variant kind.** Two modules that need the same kind are a
+  design decision: the products then need a product profile naming the module.
+- **Product options.** When a module's rules differ between variants of one
+  kind, it recognises each variant by Spark product code (`sparkProductCode`)
+  in one table, never by display name, and fails closed on codes it does not
+  know.
+- **Core inputs stay core.** The template's core inputs are only those every
+  product of this client collects. A field one product needs lives in that
+  product.
+- **Prefix product CSS.** Products style with utilities. A rule that must be a
+  stylesheet goes in `src/products/<key>/styles.css`, plain CSS, every selector
+  starting with this repository's class prefix and the product key. Tailwind
+  directives (`@theme`, `@apply`) belong only in the template stylesheet.
 
 ### Host contract
 
@@ -28,15 +108,42 @@ follow-ups" in the pull request and stop at the boundary.
   breaks the release build.
 - `Calculator` receives `runtime` (types in `@illustrata/client-sdk/contract`).
   Read products from `runtime.products`, call the platform only through
-  `runtime.calculate`, report failures through `runtime.reportError`. Never
-  `fetch` the platform directly, build API URLs, or read or store tokens.
+  `runtime.calculate` (and `runtime.workspace` when present), report failures
+  through `runtime.reportError`. Never `fetch` the platform directly, build API
+  URLs, or read or store tokens.
 - The bundle runs inside a Shadow DOM. All styling goes through
   `CALCULATOR_CSS`. Do not touch `document.head`, global styles or the host
   page. Fonts come from the portal theme.
-- Branding arrives as `--illustrata-*` CSS variables on the host element. A
-  design must work when the host supplies none.
+- Branding arrives as `--illustrata-*` CSS variables on the host element. Each
+  theme token resolves to one with a fallback, so a design must work when the
+  host supplies none. Style with Tailwind utilities and theme tokens; never
+  hard-code a brand colour.
+- The bundle is embedded at whatever width the host gives it, so make the
+  template root a CSS container and use container query variants, not viewport
+  breakpoints.
+- Chrome ignores `@property` rules inside a shadow root, which blanks
+  Tailwind's defaults (borders, shadows, rings, outlines).
+  `shadowPropertyFallback()` from `@illustrata/client-sdk/postcss`, set in
+  `illustrata.config.ts`, re-declares them. Keep it.
+- Never add a styling library that writes into the page head (CSS-in-JS, MUI,
+  Bootstrap). A headless component library (Radix, React Aria) is fine when
+  its portals render inside the shadow root.
+- Several-tools layout: each tool's stylesheet uses `@import "tailwindcss"
+  source(none);` plus `@source` for the tool's `src/` and `shared/` only, with
+  `@source not "./demo"` for the local preview, or every tool ships every
+  tool's classes (`CLIENT_REPO_SETUP.md` section 3).
 - `launchContext`, `hostedToolUser` and `workspace` are optional. Treat them as
-  absent unless the delivery mode provides them.
+  absent unless the delivery mode provides them. Using one for a new feature is
+  a design decision to make with the platform team.
+- Build settings that vary (Tailwind, PostCSS) live in `illustrata.config.ts`
+  and nowhere else. Do not add `@vitejs/plugin-react` there; the builder adds it.
+
+### Delivery modes and saved cases
+
+- A tool's manifest decides where it may run: embed modes (`javascript`,
+  `iframe`, `secure-iframe`), `hosted-tool`, or both. A tool that requires
+  `workspace-v1` or `staff-workspace-v1` must list only `hosted-tool`; a
+  workspace tool can never be an embed.
 - A Hosted Tool UI must work in every access mode its manifest allows. A UI
   with saved cases or a dashboard declares `workspace-v1` (public and internal
   Hosted Tools) unless it truly needs cases saved on the platform
@@ -44,34 +151,27 @@ follow-ups" in the pull request and stop at the boundary.
   `"browser"` means a public visitor whose cases live in this tab only, so say
   that in the UI. Never build your own storage (localStorage, IndexedDB,
   cookies) for cases.
-- Build settings that vary (Tailwind, PostCSS) live in `illustrata.config.ts`
-  and nowhere else. Do not add `@vitejs/plugin-react` there; the builder adds it.
+- Embeds and SAML (SSO) Hosted Tools receive no workspace. Saved cases for
+  SSO-signed-in client users are not available from the platform yet: do not
+  approximate them.
 
-### UI review authoring
+### Placeholder contract
 
-- For a new or substantially changed Hosted Tool UI, read the installed SDK's
-  `docs/UI_REVIEWS.md` and maintain a client-owned `docs/UI_REVIEWS.md` checklist.
-  Confirm platform staging live-review support; the scaffold alone is not ready.
-- Keep stable screen/navigation keys and explicit leaf-control review targets.
-  Do not derive identity from display copy, user data, generated IDs or mutable
-  ordering. Cover every supported product/variant and conditional state.
-- Supply a versioned review-only state bridge for `hosted-live-v1` and optional
-  legacy `synthetic-v1`. Live reviews use real configured staging calculations;
-  no fixture upload is required. Never capture credentials or existing cases.
-- Restoring a review state must not calculate, autosave, submit or emit events.
-  Keep ordinary delivery unchanged. UI review access is separate from tool
-  authentication and does not grant access to private sessions or cases.
-- Verify select/comment/reopen against the actual built release, including
-  dialogs, repeated controls, viewport changes and continuous preview scrolling
-  in both directions at desktop/tablet/mobile sizes. Record unsupported screens
-  explicitly; compare live outputs with ordinary tool runs. Historical restored
-  results are not freshly executed calculations.
+- Until confirmed against the product's input and output mappings, payload
+  keys and output names in code are marked `PLACEHOLDER CONTRACT`. Remove the
+  marker only once confirmed.
+- Never invent endpoint roles. Declare a role in the manifest only when the UI
+  calls it (`{ endpoint: "<role>" }`) and the portal product has that endpoint;
+  `primary` is the main endpoint (`PORTAL_SETUP.md` maps roles to admin fields).
+- Results show only what the response returns. Never show guessed or sample
+  numbers as results; a sample must be labelled as a sample on screen.
 
 ### Release identity
 
 - `calculator.manifest.json` names the release (`embedType`,
   `<clientKey>--<tool>`) and its contract: client key, product binding,
-  compatible product types, delivery modes and required capabilities.
+  compatible product types, delivery modes and required capabilities. In the
+  several-tools layout each tool is its own release.
 - The first release under a name fixes that contract permanently. Changing any
   of those fields needs a new name (`<clientKey>--<tool>-v2`); the one
   exception is changing `staff-workspace-v1` to `workspace-v1`. A demo or pilot
@@ -80,24 +180,57 @@ follow-ups" in the pull request and stop at the boundary.
   staging. Publishing never activates anything: a person selects, tests and
   approves each release in the admin portal.
 
+### Hosted Tool UI reviews
+
+- For a new or substantially changed Hosted Tool UI, follow the SDK's
+  `UI_REVIEWS.md` and keep a client-owned `docs/UI_REVIEWS.md` checklist.
+  Confirm platform staging live-review support; the checklist a repository
+  starts with does not make it ready.
+- Give each screen a stable `data-illustrata-review-screen` key and put
+  `data-illustrata-review-target` on the actual input, button or cell, not only
+  its card. Do not derive keys from display copy, user data, generated IDs or
+  mutable ordering. Cover every supported product, variant and conditional
+  state.
+- Supply a versioned review-only state bridge, installed only for the
+  `hosted-live-v1` or legacy `synthetic-v1` document marker. Live reviews
+  calculate through the supplied runtime; no fixture upload is required. Never
+  capture credentials, session tokens or case IDs, and do not expose the bridge
+  as a case API.
+- Restoring a review state must not calculate, autosave, submit or emit events.
+  Ordinary delivery installs no review listeners.
+- Verify select, comment and reopen on the built release, with dialogs,
+  repeated controls, viewport changes and scrolling both ways at desktop,
+  tablet and mobile widths. Record unsupported screens.
+
 ### Before opening a pull request
 
 ```bash
 npm run ci
-npx illustrata-release build
-npx illustrata-check release
+npx illustrata-release build        # add --dir tools/<tool> for each tool
+npx illustrata-check release        # add --dir tools/<tool> for each tool
+npx illustrata-check removal <key>  # each changed product, on a clean tree; --dir as above
 ```
 
-For visual changes, check them with `npm run dev`. If the repository's CI calls
-`pr-screenshots.yml`, the pull request run attaches phone and desktop
-screenshots of the built release; otherwise attach your own.
+`npx illustrata-check doctor` diagnoses setup problems. For visual changes,
+check every product and the configuration-error state with `npm run dev`. If
+the repository's CI calls `client-ci.yml` or `pr-screenshots.yml`, the pull
+request run attaches phone and desktop screenshots of the built release;
+otherwise attach your own.
+
+- One zone per pull request where possible. A template or `shared/` change
+  affects every product or tool: say so and check each.
+- Update `README.md` and `docs/` in the same pull request when behaviour,
+  structure or design rules change. Do not leave conventions in chat.
+- Never commit `dist/`. Releases are content-addressed; there is no version to
+  bump.
+- Include a "Platform follow-ups" section, even when the answer is "none".
 
 ### Secrets
 
-Never commit credentials, API keys, tokens or real environment URLs. The local
-staging test key lives only in the git-ignored `.env.local`
-(`ILLUSTRATA_STAGING_API_KEY`). `VITE_*` variables are visible in the browser
-and are not for secrets.
+Never commit credentials, API keys, embed tokens, Spark credentials, SAML
+metadata or real environment URLs. The local staging test key lives only in the
+git-ignored `.env.local` (`ILLUSTRATA_STAGING_API_KEY`). `VITE_*` variables are
+visible in the browser and are not for secrets. The preview uses demo data only.
 
 ### Updating the SDK
 

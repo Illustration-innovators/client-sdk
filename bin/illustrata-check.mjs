@@ -1,16 +1,19 @@
 #!/usr/bin/env node
-// illustrata-check boundaries | removal | release | screenshots | sync | drift
+// illustrata-check boundaries | removal | release | screenshots | tools | template-guard | doctor | sync | drift
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseArgs, runCli } from '../lib/args.mjs';
 import { loadIllustrataConfig } from '../lib/config.mjs';
 import { checkBoundaries } from '../lib/checks/boundaries.mjs';
-import { checkRemoval, DEFAULT_REMOVAL_COMMANDS } from '../lib/checks/removal.mjs';
+import { checkRemoval, removalCommands } from '../lib/checks/removal.mjs';
 import { smokeTestRelease } from '../lib/checks/smoke.mjs';
 import { screenshotRelease, DEFAULT_WIDTHS } from '../lib/checks/screenshots.mjs';
 import { checkSync } from '../lib/checks/sync.mjs';
 import { checkRuntimeDrift } from '../lib/checks/drift.mjs';
+import { doctorChecks, groupResults, onlineChecks } from '../lib/checks/doctor.mjs';
+import { removalMatrix, resolveTools, templateGuard, truthy } from '../lib/checks/tools.mjs';
 import { buildRelease } from '../lib/build.mjs';
 import { SDK_VERSION } from '../lib/sdk.mjs';
 
@@ -26,8 +29,24 @@ Usage:
                                             and width in Chromium [--products <file.json>]
                                             [--out <dir>, default screenshots] [--widths 390,1280]
                                             Needs: npm i -D playwright && npx playwright install chromium
+  illustrata-check tools [--json] [--products] [--tools <json array>]
+                                            The repository's tool directories ("." for a root tool,
+                                            else tools/<tool>); --products lists each tool's product
+                                            folders as { tool, product }. --tools uses that list instead
+  illustrata-check template-guard [--template] [--tools <json array>]
+                                            Fails while a tool keeps the template's clientKey "example"
+                                            (setup script not run). --template, or
+                                            ILLUSTRATA_IS_TEMPLATE=true, exempts the template itself
+  illustrata-check doctor [--online] [--template]
+                                            Setup preflight: manifests, workflows, CODEOWNERS,
+                                            .gitignore. --online also asks npm and the GitHub CLI
   illustrata-check sync [--strict]          Workflow reference and AGENTS.md match the installed SDK
-  illustrata-check drift <runtime dir>      SDK runtime matches another copy (calculators tooling)`;
+  illustrata-check drift <runtime dir>      SDK runtime matches another copy (calculators tooling)
+
+boundaries, removal, release and screenshots take --dir <tool dir> for a
+repository with several tools (tools/<tool>/, shared/ at the root). The tool's
+illustrata.config is used before the root one, and paths under \`checks\`
+resolve from the tool directory. Without --dir the tool is the repository root.`;
 
 /** Accepts a release dir, an <embedType> dir, or a releases root holding one release. */
 function findReleaseDir(dir) {
@@ -37,19 +56,37 @@ function findReleaseDir(dir) {
   return findReleaseDir(join(dir, children[0]));
 }
 
+/**
+ * The tool a check runs on. Without --dir it is the repository root, exactly
+ * as before. With --dir the config is looked up in the tool directory, then
+ * the root, and `fromTool` turns a config path into one relative to the root.
+ */
+async function toolContext(root, dir) {
+  const toolDir = resolve(root, dir ?? '.');
+  if (dir !== undefined && !existsSync(join(toolDir, 'calculator.manifest.json'))) throw new Error(`No calculator.manifest.json in --dir ${dir}`);
+  const { config } = await loadIllustrataConfig(toolDir, root);
+  const fromTool = (path, fallback) => {
+    if (dir === undefined) return path;
+    return relative(root, resolve(toolDir, path ?? fallback)) || '.';
+  };
+  return { toolDir, checks: config.checks ?? {}, fromTool };
+}
+
 runCli(async (argv) => {
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === 'help') { console.log(USAGE); return 0; }
   const root = process.cwd();
-  const { config } = await loadIllustrataConfig(root, root);
-  const checks = config.checks ?? {};
 
   if (command === 'boundaries') {
-    parseArgs(rest);
+    const { flags } = parseArgs(rest, { strings: ['dir'] });
+    const { toolDir, checks } = await toolContext(root, flags.dir);
     if (checks.boundaries === false) { console.log('Boundaries check turned off in illustrata.config.'); return 0; }
-    const result = checkBoundaries({ root, srcDir: checks.boundaries?.srcDir });
+    // `--dir .` is the root layout, so the same CI step serves both layouts.
+    const multiTool = flags.dir !== undefined && toolDir !== root;
+    const result = checkBoundaries({ root: toolDir, srcDir: checks.boundaries?.srcDir, ...(multiTool ? { repoRoot: root } : {}) });
     if (result.violations.length) {
-      console.error(`Import boundary violations:\n\n  ${result.violations.join('\n  ')}\n\nShared code moves up into src/template; products never import each other; only src/products/registry.ts lists products.`);
+      const sharedHint = multiTool ? ' Code shared between tools lives in shared/, which imports only shared/; a tool never imports another tool.' : '';
+      console.error(`Import boundary violations:\n\n  ${result.violations.join('\n  ')}\n\nShared code moves up into src/template; products never import each other; only src/products/registry.ts lists products.${sharedHint}`);
       return 1;
     }
     console.log(`Boundaries OK: ${result.files} files, ${result.imports} relative imports checked.`);
@@ -57,27 +94,29 @@ runCli(async (argv) => {
   }
 
   if (command === 'removal') {
-    const { positionals } = parseArgs(rest);
+    const { flags, positionals } = parseArgs(rest, { strings: ['dir'] });
+    const { checks, fromTool } = await toolContext(root, flags.dir);
     checkRemoval({
       root,
       product: positionals[0],
-      productsDir: checks.removal?.productsDir,
-      registry: checks.removal?.registry,
-      commands: checks.removal?.commands ?? DEFAULT_REMOVAL_COMMANDS,
+      productsDir: fromTool(checks.removal?.productsDir, 'src/products'),
+      registry: fromTool(checks.removal?.registry, 'src/products/registry.ts'),
+      commands: checks.removal?.commands ?? removalCommands(flags.dir),
       allowDirty: process.env.ILLUSTRATA_ALLOW_DIRTY === '1',
     });
     return 0;
   }
 
   if (command === 'release') {
-    const { flags, positionals } = parseArgs(rest, { strings: ['products'] });
-    const productsFile = flags.products ?? checks.smoke?.products;
+    const { flags, positionals } = parseArgs(rest, { strings: ['products', 'dir'] });
+    const { checks, fromTool } = await toolContext(root, flags.dir);
+    const productsFile = flags.products ?? (checks.smoke?.products && fromTool(checks.smoke.products));
     const products = productsFile ? JSON.parse(readFileSync(resolve(productsFile), 'utf8')) : [];
     let directory = positionals[0] ? findReleaseDir(resolve(positionals[0])) : null;
     let temporary = null;
     if (!directory) {
       temporary = join(tmpdir(), `illustrata-smoke-${process.pid}`);
-      directory = (await buildRelease({ outDir: temporary, versionStamp: true })).directory;
+      directory = (await buildRelease({ dir: flags.dir, outDir: temporary, versionStamp: true })).directory;
     }
     try {
       const result = await smokeTestRelease({ directory, products });
@@ -90,8 +129,9 @@ runCli(async (argv) => {
   }
 
   if (command === 'screenshots') {
-    const { flags, positionals } = parseArgs(rest, { strings: ['products', 'out', 'widths'] });
-    const productsFile = flags.products ?? checks.smoke?.products;
+    const { flags, positionals } = parseArgs(rest, { strings: ['products', 'out', 'widths', 'dir'] });
+    const { checks, fromTool } = await toolContext(root, flags.dir);
+    const productsFile = flags.products ?? (checks.smoke?.products && fromTool(checks.smoke.products));
     const products = productsFile ? JSON.parse(readFileSync(resolve(productsFile), 'utf8')) : [];
     const widths = flags.widths
       ? flags.widths.split(',').map(value => Number(value.trim()))
@@ -101,7 +141,7 @@ runCli(async (argv) => {
     let temporary = null;
     if (!directory) {
       temporary = join(tmpdir(), `illustrata-screenshots-${process.pid}`);
-      directory = (await buildRelease({ outDir: temporary, versionStamp: true })).directory;
+      directory = (await buildRelease({ dir: flags.dir, outDir: temporary, versionStamp: true })).directory;
     }
     try {
       const result = await screenshotRelease({ directory, outDir: resolve(flags.out ?? 'screenshots'), products, widths });
@@ -111,6 +151,47 @@ runCli(async (argv) => {
     }
     return 0;
   }
+
+  if (command === 'tools') {
+    const { flags } = parseArgs(rest, { booleans: ['json', 'products'], strings: ['tools'] });
+    const tools = resolveTools(root, flags.tools);
+    const list = flags.products ? removalMatrix(root, tools) : tools;
+    if (flags.json) console.log(JSON.stringify(list));
+    else for (const item of list) console.log(typeof item === 'string' ? item : `${item.tool} ${item.product}`);
+    return 0;
+  }
+
+  if (command === 'template-guard') {
+    const { flags } = parseArgs(rest, { booleans: ['template'], strings: ['tools'] });
+    const isTemplate = flags.template ?? truthy(process.env.ILLUSTRATA_IS_TEMPLATE);
+    const tools = resolveTools(root, flags.tools);
+    const problems = templateGuard(root, tools, { isTemplate });
+    if (problems.length) { console.error(`${problems.join('\n')}\nRun the setup script (see README.md), or mark the repository as a template if it is one.`); return 1; }
+    console.log(isTemplate ? 'Template repository: the placeholder clientKey is allowed.' : `Template setup done: ${tools.length} tool(s) have their own clientKey.`);
+    return 0;
+  }
+
+  if (command === 'doctor') {
+    const { flags } = parseArgs(rest, { booleans: ['online', 'template'] });
+    const isTemplate = flags.template ?? truthy(process.env.ILLUSTRATA_IS_TEMPLATE);
+    const results = doctorChecks({ root, isTemplate });
+    if (flags.online) {
+      const run = (command, args, options = {}) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, ...options });
+      results.push(...onlineChecks({ root, run }));
+    }
+    const groups = groupResults(results);
+    for (const [label, items] of [['OK', groups.ok], ['MISSING', groups.missing], ['INFO', groups.info]]) {
+      if (!items.length) continue;
+      console.log(`${label}`);
+      for (const item of items) console.log(`  ${item.message}`);
+    }
+    if (!flags.online) console.log('\nRun with --online to also check the SDK version on npm and the GitHub repository settings.');
+    if (groups.missing.length) { console.log(`\n${groups.missing.length} missing.`); return 1; }
+    return 0;
+  }
+
+  // sync and drift do not use the config; loading it still reports a broken one.
+  await loadIllustrataConfig(root, root);
 
   if (command === 'sync') {
     const { flags } = parseArgs(rest, { booleans: ['strict'] });

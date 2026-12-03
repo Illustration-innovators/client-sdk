@@ -1,0 +1,8 @@
+/* Scan only this tool's src/ and shared/ (paths relative to this file);
+   without source(none) Tailwind scans the whole repository (the Vite root)
+   and every tool ships every tool's classes. */
+@import "tailwindcss" source(none);
+@source "./";
+@source not "./demo";
+@source "../../../shared";
+@import "../../../shared/theme.css";

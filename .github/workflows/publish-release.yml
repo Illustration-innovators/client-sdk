@@ -1,11 +1,12 @@
 # Reusable workflow: verify, build and publish one client UI release to the
 # Illustrata staging release bucket. Called by each client UI repository at the
-# tag matching its installed SDK version:
+# tag matching its installed SDK version (`npx illustrata-check sync` keeps the
+# tag in step):
 #
 #   jobs:
 #     release:
 #       if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'
-#       uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.1.0
+#       uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.4.0
 #       permissions:
 #         contents: read
 #         id-token: write
@@ -13,6 +14,10 @@
 #         role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}
 #         aws-region: ${{ vars.ILLUSTRATA_AWS_REGION }}
 #         bucket: ${{ vars.ILLUSTRATA_RELEASE_BUCKET }}
+#
+# A repository with several tools (tools/<tool>/) calls this once per tool,
+# each job with its own `tool-dir: tools/<tool>`. Every call builds, verifies
+# and publishes only that tool, under its own artifact name.
 #
 # Every step runs the SDK from the caller's own lockfile; this file only
 # orchestrates. The AWS role (one per repository, Illustrata Terraform) limits
@@ -72,6 +77,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -87,16 +94,32 @@ jobs:
         run: npx --no-install illustrata-release build --dir "$TOOL_DIR" --require-publication
       - name: Smoke test
         env:
+          TOOL_DIR: ${{ inputs.tool-dir }}
           SMOKE_PRODUCTS: ${{ inputs.smoke-products }}
         run: |
           if [ -n "$SMOKE_PRODUCTS" ]; then
-            npx --no-install illustrata-check release dist/widget-releases --products "$SMOKE_PRODUCTS"
+            npx --no-install illustrata-check release dist/widget-releases --dir "$TOOL_DIR" --products "$SMOKE_PRODUCTS"
           else
-            npx --no-install illustrata-check release dist/widget-releases
+            npx --no-install illustrata-check release dist/widget-releases --dir "$TOOL_DIR"
           fi
+      # One artifact per tool, so several calls in one workflow run (one per
+      # tool) do not collide. The repository-root tool keeps the name "release".
+      - name: Artifact name
+        id: artifact
+        env:
+          TOOL_DIR: ${{ inputs.tool-dir }}
+        run: |
+          dir="${TOOL_DIR#./}"
+          dir="${dir%/}"
+          if [ -z "$dir" ] || [ "$dir" = "." ]; then
+            name=release
+          else
+            name="release-$(printf '%s' "$dir" | tr -c 'A-Za-z0-9._-' '-')"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release
+          name: ${{ steps.artifact.outputs.name }}
           path: dist/widget-releases/
           retention-days: 14
           if-no-files-found: error
@@ -122,7 +145,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: release
+          name: ${{ needs.build.outputs.artifact }}
           path: candidate
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:

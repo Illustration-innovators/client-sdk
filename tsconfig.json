@@ -15,5 +15,5 @@
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "tests", "fixtures/*/src", "fixtures/*/illustrata.config.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "fixtures/*/src", "fixtures/*/shared", "fixtures/*/tools/*/src", "fixtures/*/illustrata.config.ts", "vitest.config.ts"]
 }

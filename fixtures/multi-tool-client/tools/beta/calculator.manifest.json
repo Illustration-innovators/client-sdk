@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "runtimeContractVersion": 1,
+  "embedType": "fixture--multi-tool-beta",
+  "clientKey": "fixture",
+  "calculatorKey": "multi-tool-beta",
+  "displayName": "Multi-tool fixture (beta)",
+  "description": "Test fixture: one of two tools in a multi-tool client repository.",
+  "integration": {
+    "type": "illustrata-products",
+    "productBinding": "multiple",
+    "productContractKeys": ["fixture-products"],
+    "endpointRoles": ["primary"],
+    "compatibleProductTypes": ["illustration-demo"]
+  },
+  "deliveryModes": ["javascript", "hosted-tool"],
+  "publication": {
+    "independent": true
+  }
+}

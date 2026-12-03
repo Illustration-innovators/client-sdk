@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const SDK = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const FIXTURE = join(SDK, 'fixtures/tailwind-client');
+export const MULTI_TOOL_FIXTURE = join(SDK, 'fixtures/multi-tool-client');
 export const COMMIT = 'a'.repeat(40);
 
 export function tempDir(prefix = 'illustrata-sdk-test-') {
