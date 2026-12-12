@@ -1,0 +1,4 @@
+/* Control for the tests: no source(none), so Tailwind scans the whole
+   repository and picks up class-like words from pdf/. Do not copy this. */
+@import "tailwindcss";
+@import "../../shared/theme.css";

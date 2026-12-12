@@ -17,7 +17,9 @@
 #
 # A repository with several tools (tools/<tool>/) calls this once per tool,
 # each job with its own `tool-dir: tools/<tool>`. Every call builds, verifies
-# and publishes only that tool, under its own artifact name.
+# and publishes only that tool, under its own artifact name. A repository that
+# also holds PDF products adds `ci-command: npm run ui:ci`, so the verify job
+# runs only the UI's checks.
 #
 # Every step runs the SDK from the caller's own lockfile; this file only
 # orchestrates. The AWS role (one per repository, Illustrata Terraform) limits
@@ -49,6 +51,10 @@ on:
       node-version:
         type: string
         default: "22"
+      ci-command:
+        description: The repository's own checks, run in the verify job. A repository that also holds PDF products runs only the UI's, for example npm run ui:ci.
+        type: string
+        default: npm run ci
 
 permissions:
   contents: read
@@ -68,7 +74,13 @@ jobs:
           node-version: ${{ inputs.node-version }}
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npm run ci
+      - name: Repository checks (ci-command)
+        env:
+          CI_COMMAND: ${{ inputs.ci-command }}
+        run: |
+          if [ -z "$(printf '%s' "$CI_COMMAND" | tr -d '[:space:]')" ]; then echo "The ci-command input is empty."; exit 1; fi
+          echo "> $CI_COMMAND"
+          bash -eo pipefail -c "$CI_COMMAND"
       - run: npx --no-install illustrata-check sync --strict
 
   build:
@@ -88,6 +100,16 @@ jobs:
           node-version: ${{ inputs.node-version }}
           cache: npm
       - run: npm ci --ignore-scripts
+      # The tool's own checks run here, so publishing never depends on the
+      # caller's ci-command including them. The build checks its module graph.
+      - name: Import boundaries
+        env:
+          TOOL_DIR: ${{ inputs.tool-dir }}
+        run: npx --no-install illustrata-check boundaries --dir "$TOOL_DIR"
+      - name: Stylesheet scope
+        env:
+          TOOL_DIR: ${{ inputs.tool-dir }}
+        run: npx --no-install illustrata-check styles --dir "$TOOL_DIR"
       - name: Build
         env:
           TOOL_DIR: ${{ inputs.tool-dir }}

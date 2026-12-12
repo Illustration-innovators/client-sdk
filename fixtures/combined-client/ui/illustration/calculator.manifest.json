@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "runtimeContractVersion": 1,
+  "embedType": "fixture--combined-illustration",
+  "clientKey": "fixture",
+  "calculatorKey": "combined-illustration",
+  "displayName": "Combined fixture (illustration)",
+  "description": "Test fixture: a tool in a client repository that also holds PDF products.",
+  "integration": {
+    "type": "illustrata-products",
+    "productBinding": "multiple",
+    "productContractKeys": ["fixture-products"],
+    "endpointRoles": ["primary"],
+    "compatibleProductTypes": ["illustration-demo"]
+  },
+  "deliveryModes": ["javascript", "hosted-tool"],
+  "publication": {
+    "independent": true
+  }
+}

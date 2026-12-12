@@ -1,0 +1,8 @@
+/* Scan only this tool's src/ and ui/shared/ (paths relative to this file).
+   Without source(none) Tailwind scans the whole repository, PDF products
+   included, so a word in a PDF product's notes would change this build. */
+@import "tailwindcss" source(none);
+@source "./";
+@source not "./demo";
+@source "../../shared";
+@import "../../shared/theme.css";

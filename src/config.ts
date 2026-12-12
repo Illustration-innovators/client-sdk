@@ -22,6 +22,35 @@ export interface IllustrataConfig {
    */
   buildQuery?: { from: string; export: string };
   checks?: IllustrataChecksConfig;
+  /**
+   * Where the repository keeps its tools, shared code and contracts. Only
+   * read from the repository root's config. Leave it out for the usual
+   * layouts (one tool at the root, or `tools/<tool>/` with `shared/`).
+   */
+  layout?: IllustrataLayoutConfig;
+}
+
+/**
+ * Folder settings, relative to the repository root. Set them in a repository
+ * that also holds other code, such as PDF products:
+ * `{ toolsDir: "ui", sharedDir: "ui/shared", contractsDir: "contracts" }`.
+ */
+export interface IllustrataLayoutConfig {
+  /**
+   * Folder holding one folder per tool (`<toolsDir>/<tool>/` with its
+   * `calculator.manifest.json`). Default: the repository root when it holds
+   * a manifest, otherwise `tools`.
+   */
+  toolsDir?: string;
+  /** Code shared by the tools; imports only itself (and `contractsDir`). Default `shared`. */
+  sharedDir?: string;
+  /**
+   * Plain data and types the UI and the PDF products agree on. When set,
+   * every zone of a tool and the shared folder may import it, and it may
+   * import only itself. Default: none (imports from outside the tool and the
+   * shared folder are refused).
+   */
+  contractsDir?: string;
 }
 
 export interface IllustrataChecksConfig {
@@ -33,7 +62,19 @@ export interface IllustrataChecksConfig {
     productsDir?: string;
     /** The registry file listing modules one per line. Default `src/products/registry.ts`. */
     registry?: string;
-    /** Commands that must pass with the product removed. */
+    /**
+     * Type check run with the product removed. Default `npm run check-types`.
+     * A repository that also holds PDF products uses its UI-only script, such
+     * as `npm run ui:check-types`.
+     */
+    typecheckCommand?: string;
+    /** Tests run with the product removed. Default `npm test`; for example `npm run ui:test`. */
+    testCommand?: string;
+    /**
+     * Every command that must pass with the product removed, replacing the
+     * whole default list (type check, boundaries, tests, release build) and
+     * `typecheckCommand`/`testCommand`.
+     */
     commands?: string[];
   };
   /** Release smoke test. */

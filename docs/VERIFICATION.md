@@ -3,6 +3,35 @@
 Evidence that this SDK reproduces the calculators repository's releases. Rerun
 after any change to `src/runtime` or `lib/build.mjs`.
 
+## 2026-12-11, combined-repository support (unreleased, after 0.4.0)
+
+**Change under test:** folder settings (`layout`), the contracts zone, the
+stylesheet and module-graph checks. `lib/build.mjs` gained a read-only plugin
+that records what the build read, and, only when the root config sets
+`layout`, an explicit `css.postcss`.
+
+**Method.** The SDK at `9b543da` (0.4.0, `main`) and this change, each
+installed from `npm pack`, built the same sources with
+`npx illustrata-release build --dir <tool> --no-version-stamp` (and, for the
+client repositories, once more with the version stamp). The calculators were
+also built with their own builder (`node scripts/build-widget.mjs`), and this
+change once more with `NODE_ENV=development`.
+
+**Result:**
+
+| Sources | Identical release IDs |
+| --- | --- |
+| calculators `d6b9ed3`: old SDK vs this change | 16 of 16, both server Calculator API modules included (Illustrata demos GLWB, Knighthead GLWB) |
+| calculators: this change with `NODE_ENV=development` | 16 of 16 |
+| calculators: their own builder vs this change | 16 of 16 |
+| `mutualofomaha-ui` `fc8fa10` | identical without and with the version stamp |
+| `avocet` `3d42c84` | identical without and with the version stamp (`d9c48eaf…0b15` stamped) |
+
+None of these repositories sets `layout`, so the new checks only warn there
+and nothing that passed before fails. PathWay GLWB's `src/Calculator.jsx`
+imports `../standalone/index.html?raw`, inside its own tool folder; the
+boundaries check allows that import.
+
 ## 2026-11-06, SDK 0.1.0
 
 **Sources:** calculators `main` at `3c81124` (2026-11-04), with its locked
