@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { codeownersCovers, doctorChecks, gitignoreIgnores, jobsCalling, onlineChecks } from '../lib/checks/doctor.mjs';
+import { codeownersCovers, doctorChecks, gitignoreIgnores, jobsCalling, onlineChecks, previewChannelSetup, triggersOnPreview } from '../lib/checks/doctor.mjs';
 import { checkSync, sharedAgentsBlock } from '../lib/checks/sync.mjs';
 import { discoverTools, normalizeToolDir, removalMatrix, resolveTools, templateGuard } from '../lib/checks/tools.mjs';
 import { CLIENT_CI_WORKFLOW, PUBLISH_WORKFLOW, SDK_VERSION } from '../lib/sdk.mjs';
@@ -266,7 +266,7 @@ describe('pattern helpers', () => {
 
   it('finds the jobs calling a reusable workflow and their tool-dir', () => {
     const text = `jobs:\n${releaseJob('one', './tools/a/')}${releaseJob('root')}  other:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@abc\n`;
-    expect(jobsCalling(text, PUBLISH_WORKFLOW)).toEqual([{ job: 'one', toolDir: 'tools/a' }, { job: 'root', toolDir: '.' }]);
+    expect(jobsCalling(text, PUBLISH_WORKFLOW)).toEqual([{ job: 'one', toolDir: 'tools/a', previewRole: false }, { job: 'root', toolDir: '.', previewRole: false }]);
   });
 });
 
@@ -373,5 +373,135 @@ describe('--dir . is the root layout', () => {
     const result = check(FIXTURE, ['release', '--dir', '.']);
     expect(result.stderr).toBe('');
     expect(result.stdout).toMatch(/Release smoke test passed: fixture--tailwind-client/);
+  });
+});
+
+describe('doctor: preview channels', () => {
+  const previewJob = (name, toolDir) => releaseJob(name, toolDir).replace("      role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}\n", "      role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}\n      preview-role-arn: ${{ vars.ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN }}\n");
+  const releaseFile = (branches, jobs) => `name: Release\non:\n  push:\n    branches:\n${branches.map(branch => `      - ${branch}\n`).join('')}  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n${jobs}`;
+  const previewRepo = (branches = ['main', "'preview/**'"], jobs = previewJob('release-alpha', 'tools/alpha') + previewJob('release-beta', 'tools/beta')) => {
+    const root = multiToolRepo();
+    write(root, '.github/workflows/release.yml', releaseFile(branches, jobs));
+    return root;
+  };
+  const messages = (results, status) => results.filter(result => result.status === status).map(result => result.message);
+
+  it('reads the preview trigger and preview-role-arn from the release workflows', () => {
+    expect(triggersOnPreview(releaseFile(['main', "'preview/**'"], ''))).toBe(true);
+    expect(triggersOnPreview(releaseFile(['main', '"preview/**"'], ''))).toBe(true);
+    expect(triggersOnPreview(releaseFile(['main', 'preview/**'], ''))).toBe(true);
+    expect(triggersOnPreview(releaseFile(['main'], ''))).toBe(false);
+    expect(jobsCalling(`jobs:\n${previewJob('one', 'tools/a')}`, PUBLISH_WORKFLOW)).toEqual([{ job: 'one', toolDir: 'tools/a', previewRole: true }]);
+    expect(previewChannelSetup(previewRepo()).configured).toBe(true);
+    expect(previewChannelSetup(multiToolRepo()).configured).toBe(false);
+  });
+
+  it('OK with the trigger and preview-role-arn on every job; INFO for a main-only repository', () => {
+    const results = doctorChecks({ root: previewRepo() });
+    expect(messages(results, 'missing')).toEqual([]);
+    expect(messages(results, 'ok')).toContain('.github/workflows/release.yml publishes preview channels (preview/**, preview-role-arn)');
+    const mainOnly = doctorChecks({ root: multiToolRepo() });
+    expect(messages(mainOnly, 'missing')).toEqual([]);
+    expect(messages(mainOnly, 'info').some(message => /^No preview channel: the release workflows publish from main only/.test(message))).toBe(true);
+  });
+
+  it('MISSING when a preview-triggered file has a job without preview-role-arn; INFO for the role without the trigger', () => {
+    const missingRole = doctorChecks({ root: previewRepo(undefined, previewJob('release-alpha', 'tools/alpha') + releaseJob('release-beta', 'tools/beta')) });
+    expect(messages(missingRole, 'missing')).toEqual(['.github/workflows/release.yml runs on preview/** but release-beta does not pass preview-role-arn: ${{ vars.ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN }}; a preview run fails without it']);
+    const noTrigger = doctorChecks({ root: previewRepo(['main']) });
+    expect(messages(noTrigger, 'missing')).toEqual([]);
+    expect(messages(noTrigger, 'info')).toContain('.github/workflows/release.yml passes preview-role-arn but does not run on preview/**, so it publishes from main only');
+  });
+
+  describe('online', () => {
+    const environments = (overrides = {}) => JSON.stringify({ environments: [
+      { name: 'staging-candidates', deployment_branch_policy: { protected_branches: false, custom_branch_policies: true }, ...overrides['staging-candidates'] },
+      { name: 'staging-preview-screens', deployment_branch_policy: { protected_branches: false, custom_branch_policies: true }, ...overrides['staging-preview-screens'] },
+    ].filter(environment => overrides[environment.name] !== null) });
+    const run = (overrides = {}) => (command, args) => {
+      const key = [command, ...args].join(' ');
+      const responses = {
+        'npm view @illustrata/client-sdk version': `${SDK_VERSION}\n`,
+        'gh auth status': '',
+        'gh repo view --json nameWithOwner,defaultBranchRef': JSON.stringify({ nameWithOwner: 'acme/acme-ui', defaultBranchRef: { name: 'main' } }),
+        'gh variable list --json name': JSON.stringify(['ILLUSTRATA_PUBLISH_ENABLED', 'ILLUSTRATA_PUBLISH_ROLE_ARN', 'ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN', 'ILLUSTRATA_AWS_REGION', 'ILLUSTRATA_RELEASE_BUCKET'].map(name => ({ name }))),
+        'gh api repos/acme/acme-ui/environments': environments(),
+        'gh api repos/acme/acme-ui/environments/staging-candidates/deployment-branch-policies': JSON.stringify({ branch_policies: [{ name: 'main', type: 'branch' }] }),
+        'gh api repos/acme/acme-ui/environments/staging-preview-screens/deployment-branch-policies': JSON.stringify({ branch_policies: [{ name: 'preview/next', type: 'branch' }] }),
+        'gh api repos/acme/acme-ui/rules/branches/main': JSON.stringify([{ type: 'pull_request', ruleset_id: 1 }]),
+        ...overrides,
+      };
+      if (!(key in responses)) throw new Error(`unexpected ${key}`);
+      if (responses[key] instanceof Error) throw responses[key];
+      return responses[key];
+    };
+
+    it('is all OK with the variable and both environments limited to their branches', () => {
+      const results = onlineChecks({ root: previewRepo(), run: run() });
+      expect(messages(results, 'missing')).toEqual([]);
+      expect(messages(results, 'ok')).toEqual(expect.arrayContaining([
+        'Repository variable ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN is set',
+        'Environment staging-candidates deploys from main only',
+        'Environment staging-preview-screens deploys from preview/next only',
+      ]));
+      expect(messages(results, 'info').filter(message => /preview\/\*/.test(message))).toEqual([]);
+    });
+
+    it('reports a missing variable or environment and any wider deployment branches', () => {
+      const results = onlineChecks({ root: previewRepo(), run: run({
+        'gh variable list --json name': JSON.stringify([{ name: 'ILLUSTRATA_PUBLISH_ROLE_ARN' }]),
+        'gh api repos/acme/acme-ui/environments': environments({ 'staging-candidates': { deployment_branch_policy: null }, 'staging-preview-screens': null }),
+      }) });
+      expect(messages(results, 'missing')).toEqual([
+        'Repository variable ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN is not set at repository level (the preview channel\'s own publish role, illustrata-dev-screens-publisher-<name>-preview; it may be an organization variable)',
+        'Environment staging-candidates lets any branch deploy; limit it to the deployment branches main (Settings > Environments > staging-candidates > Deployment branches > Selected branches)',
+        'Environment staging-preview-screens does not exist; a preview channel\'s publish job runs in it (deployment branches: preview/next only)',
+      ]);
+      const wide = onlineChecks({ root: previewRepo(), run: run({
+        'gh api repos/acme/acme-ui/environments': environments({ 'staging-candidates': { deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } } }),
+        'gh api repos/acme/acme-ui/environments/staging-preview-screens/deployment-branch-policies': JSON.stringify({ branch_policies: [{ name: 'preview/*', type: 'branch' }, { name: 'main', type: 'branch' }] }),
+      }) });
+      expect(messages(wide, 'missing')).toEqual([
+        expect.stringMatching(/^Environment staging-candidates lets every protected branch deploy, which includes the other channel's branches/),
+        expect.stringMatching(/^Environment staging-preview-screens deploys from preview\/\*, main; limit it to the deployment branches preview\/next/),
+      ]);
+    });
+
+    const previewPolicies = (policies, policy = { protected_branches: false, custom_branch_policies: true }) => onlineChecks({ root: previewRepo(), run: run({
+      'gh api repos/acme/acme-ui/environments': environments({ 'staging-preview-screens': { deployment_branch_policy: policy } }),
+      'gh api repos/acme/acme-ui/environments/staging-preview-screens/deployment-branch-policies': JSON.stringify({ branch_policies: policies }),
+    }) });
+    const branch = name => ({ name, type: 'branch' });
+
+    it('accepts exactly the known channels\' branches, or exactly preview/* with a recommendation', () => {
+      const exact = previewPolicies([branch('preview/next')]);
+      expect(messages(exact, 'missing')).toEqual([]);
+      expect(messages(exact, 'ok')).toContain('Environment staging-preview-screens deploys from preview/next only');
+      const wildcard = previewPolicies([branch('preview/*')]);
+      expect(messages(wildcard, 'missing')).toEqual([]);
+      expect(messages(wildcard, 'ok')).toContain('Environment staging-preview-screens deploys from preview/* only');
+      expect(messages(wildcard, 'info')).toContainEqual(expect.stringMatching(/deploys from preview\/\*: any branch matching it can publish channel names .* even when preview\/next is protected\. Recommended: list exactly preview\/next, and a ruleset restricting who may create preview\/\*\* branches/));
+    });
+
+    it('refuses any branch, protected branches, preview/**, unknown channels, tags and extra branches', () => {
+      const refused = (policies, policy) => messages(previewPolicies(policies, policy), 'missing').filter(message => message.startsWith('Environment staging-preview-screens'));
+      expect(refused([], null)).toEqual([expect.stringMatching(/lets any branch deploy/)]);
+      expect(refused([], { protected_branches: true, custom_branch_policies: false })).toEqual([expect.stringMatching(/lets every protected branch deploy/)]);
+      for (const policies of [
+        [branch('preview/**')],
+        [branch('preview/beta')],
+        [branch('preview/next'), branch('preview/beta')],
+        [branch('preview/next'), branch('preview/next')],
+        [branch('preview/*'), branch('preview/next')],
+        [branch('preview/next'), branch('main')],
+        [{ name: 'preview/next', type: 'tag' }],
+        [],
+      ]) expect(refused(policies), JSON.stringify(policies)).toEqual([expect.stringMatching(/deploys from .*; limit it to the deployment branches preview\/next/)]);
+    });
+
+    it('adds nothing for a repository without a preview channel', () => {
+      const results = onlineChecks({ root: multiToolRepo(), run: run({ 'gh api repos/acme/acme-ui/environments': JSON.stringify({ environments: [{ name: 'staging-candidates' }] }) }) });
+      expect(results.filter(result => /PREVIEW|preview|deploys from/.test(result.message))).toEqual([]);
+    });
   });
 });

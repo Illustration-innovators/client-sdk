@@ -11,3 +11,4 @@ coverage/
 fixtures/.graph-*/
 fixtures/.graph-cfg-*/
 fixtures/.guard-copy/
+fixtures/.channel-copy-*/

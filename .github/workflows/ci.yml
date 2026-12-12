@@ -108,6 +108,23 @@ jobs:
           if illustrata-check styles --dir ui/unscoped; then echo "styles should fail on ui/unscoped"; exit 1; fi
           if out=$(illustrata-check release --dir ui/unscoped 2>&1); then echo "release should fail on ui/unscoped"; exit 1; fi
           echo "$out" | grep -q "pdf/myga/product.ts  rule: a release reads only ui/unscoped/"
+      - name: Channel builds (fixtures/tailwind-client)
+        working-directory: fixtures/tailwind-client
+        run: |
+          unset GITHUB_SHA GITHUB_ACTIONS
+          illustrata-release validate --dir . --channel next | grep -q '^Valid: fixture--next--tailwind-client (channel next of fixture--tailwind-client)'
+          illustrata-check release --dir . --channel next | grep -q 'Release smoke test passed: fixture--next--tailwind-client'
+          # The channel comes from GITHUB_REF only with --channel-from-ref.
+          out="$RUNNER_TEMP/channel-builds"
+          rm -rf "$out"
+          plain=$(GITHUB_REF=refs/heads/main illustrata-release build --dir . --out "$out/main" --channel-from-ref)
+          implicit=$(GITHUB_REF=refs/heads/preview/next illustrata-release build --dir . --out "$out/implicit")
+          next=$(GITHUB_REF=refs/heads/preview/next illustrata-release build --dir . --out "$out/next" --channel-from-ref)
+          echo "$plain"; echo "$next"
+          node -e 'const [plain, implicit, next] = process.argv.slice(1).map(JSON.parse); const ok = plain.embedType === "fixture--tailwind-client" && plain.channel === null && implicit.releaseId === plain.releaseId && next.embedType === "fixture--next--tailwind-client" && next.channel === "next" && next.releaseId !== plain.releaseId; if (!ok) { console.error("unexpected channel builds"); process.exit(1); }' "$plain" "$implicit" "$next"
+          for ref in refs/pull/1/merge refs/tags/v1.0.0 refs/heads/feature/x refs/heads/preview/beta refs/heads/preview/main; do
+            if GITHUB_REF="$ref" illustrata-release build --dir . --out "$out/refused" --channel-from-ref; then echo "a build from $ref should be refused"; exit 1; fi
+          done
       - name: The template guard refuses the template's clientKey
         run: |
           # The copy stays beside the other fixtures: their illustrata.config

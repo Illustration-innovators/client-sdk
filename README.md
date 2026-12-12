@@ -27,7 +27,8 @@ them.
 | --- | --- |
 | `illustrata-release validate` | Checks `calculator.manifest.json` and `illustrata.config.ts` against the platform's rules |
 | `illustrata-release build` | Builds `widget.js`, `assets/calculator.json` and `release.json` under `dist/widget-releases/<embedType>/<releaseId>/`; every file the build read must come from the tool, the shared and contracts folders, `node_modules` or the SDK runtime (an error once `layout` is set, else a warning) |
-| `illustrata-release publish` | Uploads one built release to the staging bucket, write-once, `release.json` last (CI only) |
+| `illustrata-release publish` | Uploads one built release to the staging bucket, write-once, `release.json` last (CI only); from `main` only plain names, from `preview/<channel>` only that channel's names |
+| `--channel <name>`, `--channel-from-ref` | On `illustrata-release validate`/`build` and `illustrata-check release`/`screenshots`: build the preview channel name `<clientKey>--<channel>--<tool>`, named or taken from `GITHUB_REF`. Without either, always the plain name (see Channels) |
 | `illustrata-check release` | Builds the release and mounts it in a simulated browser: Shadow DOM, stylesheet, no uncaught errors |
 | `illustrata-check screenshots` | Builds the release and saves a full-page PNG per product at phone and desktop width in Chromium (needs `playwright` as a dev dependency) |
 | `illustrata-check boundaries` | Import rules: the template never imports a product, products never import each other; with `--dir`, tools import only `shared/` and never each other; with `layout.contractsDir`, tools and `shared/` may also import the contracts folder. Each refusal names the rule |
@@ -36,11 +37,25 @@ them.
 | `--dir <tool dir>` | On `illustrata-release validate`/`build` and `illustrata-check boundaries`/`removal`/`release`/`screenshots`/`styles`: run for one tool of a multi-tool repository (`tools/<tool>/`). Without it the tool is the repository root |
 | `illustrata-check tools [--json] [--products]` | Lists the repository's tool directories (`.` for a root tool, else `tools/<tool>`, or `<layout.toolsDir>/<tool>`); `--products` pairs each with its product folders. The CI matrices come from it |
 | `illustrata-check template-guard` | Fails while a tool keeps the template's placeholder clientKey `example` (setup script not run); a template repository passes `--template` |
-| `illustrata-check doctor [--online]` | Setup preflight: manifests, CI and release workflows per tool, CODEOWNERS, `.gitignore`, `.env.local`. `--online` also checks the SDK version on npm and, through the GitHub CLI, the repository variables, environment and ruleset. Exits 1 when something is missing |
+| `illustrata-check doctor [--online]` | Setup preflight: manifests, CI and release workflows per tool, CODEOWNERS, `.gitignore`, `.env.local`. `--online` also checks the SDK version on npm and, through the GitHub CLI, the repository variables, environment and ruleset; with a preview channel also `ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN` and that `staging-candidates` and `staging-preview-screens` deploy only from `main` and the channel branches (`preview/next`; `preview/*` is accepted with a warning). Exits 1 when something is missing |
 | `illustrata-check sync` | The SDK workflow references and AGENTS.md shared section match the installed SDK |
 | `illustrata-check drift <dir>` | The SDK runtime matches another copy of it (the calculators repository's, until it migrates) |
 | `illustrata-sdk upgrade <version>` | Installs an exact SDK version and updates the workflow reference and AGENTS.md together |
 | `illustrata-sdk sync` | Rewrites the workflow reference and AGENTS.md shared section to the installed version |
+
+## Channels
+
+`main` publishes each tool under its plain name, `<clientKey>--<tool>`. A
+preview branch `preview/<channel>` (known channels: `next`) publishes it as
+`<clientKey>--<channel>--<tool>`, for example `avocet--next--illustration`:
+a separate tool in staging that production refuses. The reusable publish
+workflow takes the channel, the GitHub environment (`staging-candidates` or
+`staging-preview-screens`) and the AWS role (`role-arn` or
+`preview-role-arn`) from the run's own branch, and refuses any other ref; the
+publisher checks the name against the branch again. A build without
+`--channel`/`--channel-from-ref` is byte-for-byte what it was before
+channels. See [docs/CLIENT_REPO_SETUP.md](docs/CLIENT_REPO_SETUP.md)
+section 12.
 
 ## Package entry points
 
@@ -70,7 +85,8 @@ calls this repository's [`client-ci.yml`](.github/workflows/client-ci.yml)
 (verify, per-tool checks, product removal, pull request screenshots), a
 release workflow with one job per tool calling
 [`publish-release.yml`](.github/workflows/publish-release.yml), a GitHub
-environment and variables, a ruleset on `main`, and the shared AGENTS.md
+environment and variables (a second environment and role variable for a
+preview channel), a ruleset on `main`, and the shared AGENTS.md
 section from `npx illustrata-sdk sync`.
 
 ### Screens and PDF products in one repository

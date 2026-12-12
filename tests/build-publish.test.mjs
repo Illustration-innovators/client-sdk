@@ -8,6 +8,8 @@ import { screenshotRelease, screenshotName } from '../lib/checks/screenshots.mjs
 import { SDK_VERSION } from '../lib/sdk.mjs';
 import { COMMIT, FIXTURE, fakeS3, fixtureProducts, tempDir } from './support.mjs';
 
+const MAIN = 'refs/heads/main';
+
 let built;
 let outDir;
 
@@ -80,7 +82,7 @@ describe('screenshots', () => {
 describe('publisher', () => {
   it('verifies the release and uploads release.json last', () => {
     const s3 = fakeS3();
-    const result = publishRelease({ releasesRoot: outDir, bucket: 'illustrata-test-bucket', expectedCommit: COMMIT, aws: s3.aws, log: () => {} });
+    const result = publishRelease({ releasesRoot: outDir, bucket: 'illustrata-test-bucket', expectedCommit: COMMIT, ref: MAIN, aws: s3.aws, log: () => {} });
     expect(result.releaseId).toBe(built.release.releaseId);
     const puts = s3.calls.filter(call => call.startsWith('put-object')).map(call => call.split('/').pop());
     expect(puts.at(-1)).toBe('release.json');
@@ -89,9 +91,9 @@ describe('publisher', () => {
 
   it('is safe to retry: an identical release is accepted, not overwritten', () => {
     const s3 = fakeS3();
-    publishRelease({ releasesRoot: outDir, bucket: 'illustrata-test-bucket', expectedCommit: COMMIT, aws: s3.aws, log: () => {} });
+    publishRelease({ releasesRoot: outDir, bucket: 'illustrata-test-bucket', expectedCommit: COMMIT, ref: MAIN, aws: s3.aws, log: () => {} });
     const sizeBefore = s3.objects.size;
-    publishRelease({ releasesRoot: outDir, bucket: 'illustrata-test-bucket', expectedCommit: COMMIT, aws: s3.aws, log: () => {} });
+    publishRelease({ releasesRoot: outDir, bucket: 'illustrata-test-bucket', expectedCommit: COMMIT, ref: MAIN, aws: s3.aws, log: () => {} });
     expect(s3.objects.size).toBe(sizeBefore);
   });
 
@@ -105,7 +107,7 @@ describe('publisher', () => {
     const { directory } = loadVerifiedRelease(copy);
     writeFileSync(join(directory, 'widget.js'), 'tampered');
     const s3 = fakeS3();
-    expect(() => publishRelease({ releasesRoot: copy, bucket: 'illustrata-test-bucket', expectedCommit: COMMIT, aws: s3.aws, log: () => {} })).toThrow(/digest verification/);
+    expect(() => publishRelease({ releasesRoot: copy, bucket: 'illustrata-test-bucket', expectedCommit: COMMIT, ref: MAIN, aws: s3.aws, log: () => {} })).toThrow(/digest verification/);
     expect(s3.calls).toEqual([]);
   });
 

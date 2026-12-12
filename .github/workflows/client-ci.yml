@@ -8,15 +8,20 @@
 #     push:
 #       branches:
 #         - main
+#         - 'preview/**'
 #     pull_request:
 #   permissions:
 #     contents: read
 #   jobs:
 #     ci:
-#       uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.4.0
+#       uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.6.0
 #       permissions:
 #         contents: read
 #
+# A repository with a preview channel (preview/<channel>) runs CI on pushes to
+# its preview branches too, as above. CI always builds the plain name; on a
+# push to preview/<channel> or a pull request into it, each tool is also
+# validated and smoke-tested as that channel's build.
 # A repository that also holds PDF products adds `with:` and
 # `ci-command: npm run ui:ci`, so this CI runs only the UI's checks.
 #
@@ -29,7 +34,9 @@
 #                fails while a tool keeps the template's clientKey "example"
 #                (a GitHub template repository itself is exempt)
 #   tool         per tool: boundaries, stylesheet scope, manifest validation,
-#                release build (with its module-graph check) and smoke test
+#                release build (with its module-graph check) and smoke test;
+#                on preview/<channel> (push, or pull request base) also the
+#                channel build
 #   removal      per tool and product folder (<tool>/src/products/<product>/):
 #                the tool still works without that product. Skipped when no
 #                tool has product folders. Its type check and test commands
@@ -142,6 +149,27 @@ jobs:
         env:
           TOOL_DIR: ${{ matrix.tool }}
         run: npx --no-install illustrata-check release --dir "$TOOL_DIR"
+      # On a push to preview/<channel>, or a pull request into one, the tool
+      # must also build as that channel's release (<clientKey>--<channel>--<tool>),
+      # so a tool that cannot (a server module, a grandfathered name, a name
+      # too long) fails here rather than at release. The channel comes from the
+      # run's ref or the pull request's base branch, never from an input; the
+      # SDK refuses a channel it does not know.
+      - name: Preview channel build
+        env:
+          TOOL_DIR: ${{ matrix.tool }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then branch="$BASE_REF"; else branch="${REF#refs/heads/}"; fi
+          case "$branch" in
+            preview/*) channel="${branch#preview/}" ;;
+            *) echo "Not a preview branch ($branch): no channel build."; exit 0 ;;
+          esac
+          echo "Channel $channel (from $branch)"
+          npx --no-install illustrata-release validate --dir "$TOOL_DIR" --channel "$channel"
+          npx --no-install illustrata-check release --dir "$TOOL_DIR" --channel "$channel"
 
   removal:
     name: "${{ matrix.tool }} works without ${{ matrix.product }}"

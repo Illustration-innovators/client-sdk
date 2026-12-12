@@ -9,13 +9,15 @@ import { assertToolOutsideLayout } from '../lib/checks/tools.mjs';
 import { buildRelease } from '../lib/build.mjs';
 import { publishRelease } from '../lib/publish.mjs';
 import { SDK_VERSION } from '../lib/sdk.mjs';
+import { applyChannel, KNOWN_RELEASE_CHANNELS, resolveChannel, sourceNameProblem } from '../lib/channel.mjs';
 
 const USAGE = `illustrata-release ${SDK_VERSION}
 
 Usage:
-  illustrata-release validate [--dir <tool dir>]
+  illustrata-release validate [--dir <tool dir>] [--channel <name> | --channel-from-ref]
   illustrata-release build    [--dir <tool dir>] [--out <dir>] [--source-commit <sha>]
                               [--require-publication] [--no-version-stamp]
+                              [--channel <name> | --channel-from-ref]
   illustrata-release publish  [<releases dir>] [--bucket <name>]
 
 validate  Checks calculator.manifest.json and illustrata.config against the platform's rules.
@@ -26,33 +28,46 @@ build     Builds widget.js, assets/calculator.json and release.json under
           illustrata.config sets layout, a warning otherwise.
 publish   Uploads one built release to the staging bucket with write-once requests.
           Needs AWS credentials for this repository's publish role, GITHUB_SHA,
-          and the bucket from --bucket or ILLUSTRATA_RELEASE_BUCKET.`;
+          GITHUB_REF and the bucket from --bucket or ILLUSTRATA_RELEASE_BUCKET.
+          From refs/heads/main it publishes only plain names; from
+          refs/heads/preview/<channel> only <clientKey>--<channel>--<tool>.
+
+Channels: without an option a build is the manifest's plain name
+(<clientKey>--<tool>), whatever branch it runs on. --channel next builds
+<clientKey>--next--<tool>; --channel-from-ref takes the channel from GITHUB_REF
+(refs/heads/main: none; refs/heads/preview/<channel>: that channel; any other
+ref is refused). Known channels: ${KNOWN_RELEASE_CHANNELS.join(', ')}.`;
 
 runCli(async (argv) => {
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === 'help') { console.log(USAGE); return 0; }
 
   if (command === 'validate') {
-    const { flags } = parseArgs(rest, { strings: ['dir'] });
+    const { flags } = parseArgs(rest, { strings: ['dir', 'channel'], booleans: ['channel-from-ref'] });
     const dir = resolve(flags.dir ?? '.');
     assertToolOutsideLayout(flags.dir ?? '.', await loadRepoLayout(process.cwd()));
-    const manifest = readManifest(dir);
+    const channel = resolveChannel({ channel: flags.channel, fromRef: flags.channelFromRef });
+    const source = readManifest(dir);
+    const nameProblem = sourceNameProblem(source);
+    if (nameProblem) throw new Error(nameProblem);
+    const manifest = applyChannel(source, channel);
     const descriptor = calculatorDescriptor(manifest);
     const { path } = await loadIllustrataConfig(dir, process.cwd());
     for (const warning of namespaceWarnings(manifest)) console.warn(`Warning: ${warning}`);
-    console.log(`Valid: ${descriptor.embedType} (${descriptor.integration.type}; ${descriptor.deliveryModes.join(', ')}; publication.independent=${publicationEnabled(manifest)})${path ? `; config ${path}` : '; no illustrata.config'}`);
+    console.log(`Valid: ${descriptor.embedType}${channel ? ` (channel ${channel} of ${source.embedType})` : ''} (${descriptor.integration.type}; ${descriptor.deliveryModes.join(', ')}; publication.independent=${publicationEnabled(manifest)})${path ? `; config ${path}` : '; no illustrata.config'}`);
     return 0;
   }
 
   if (command === 'build') {
-    const { flags } = parseArgs(rest, { strings: ['dir', 'out', 'source-commit'], booleans: ['require-publication', 'version-stamp'] });
+    const { flags } = parseArgs(rest, { strings: ['dir', 'out', 'source-commit', 'channel'], booleans: ['require-publication', 'version-stamp', 'channel-from-ref'] });
     const root = process.cwd();
+    const channel = resolveChannel({ channel: flags.channel, fromRef: flags.channelFromRef });
     const layout = await loadRepoLayout(root);
     assertToolOutsideLayout(flags.dir ?? '.', layout);
     const verifySources = sourceVerifier({ repoRoot: root, toolDir: resolve(root, flags.dir ?? '.'), layout });
-    const result = await buildRelease({ dir: flags.dir, outDir: flags.out, sourceCommit: flags.sourceCommit, requirePublication: flags.requirePublication, versionStamp: flags.versionStamp, verifySources });
+    const result = await buildRelease({ dir: flags.dir, outDir: flags.out, sourceCommit: flags.sourceCommit, requirePublication: flags.requirePublication, versionStamp: flags.versionStamp, verifySources, channel });
     for (const warning of result.warnings) console.warn(`Warning: ${warning}`);
-    console.log(JSON.stringify({ directory: result.directory, embedType: result.release.embedType, releaseId: result.release.releaseId, integrity: result.release.integrity, sizeBytes: result.bytes.length }, null, 2));
+    console.log(JSON.stringify({ directory: result.directory, embedType: result.release.embedType, channel, releaseId: result.release.releaseId, integrity: result.release.integrity, sizeBytes: result.bytes.length }, null, 2));
     return 0;
   }
 
@@ -62,6 +77,7 @@ runCli(async (argv) => {
       releasesRoot: positionals[0] ?? 'dist/widget-releases',
       bucket: flags.bucket ?? process.env.ILLUSTRATA_RELEASE_BUCKET ?? process.env.CALCULATOR_CANDIDATE_BUCKET,
       expectedCommit: process.env.GITHUB_SHA,
+      ref: process.env.GITHUB_REF,
     });
     return 0;
   }

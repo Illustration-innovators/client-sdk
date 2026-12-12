@@ -344,8 +344,8 @@ without `layout` a problem is a warning, with `layout` an error.
 ## 4. Workflows
 
 Both workflows call reusable workflows in this repository. The `@v...` tag in
-every example below must equal the installed SDK version (`0.4.0` here;
-`client-ci.yml` needs 0.4.0 or later). `npx illustrata-sdk upgrade <version>`
+every example below must equal the installed SDK version (`0.6.0` here;
+`client-ci.yml` needs 0.4.0 or later, preview channels 0.6.0 or later). `npx illustrata-sdk upgrade <version>`
 and `npx illustrata-sdk sync` keep the tags and the installed version
 together, and `illustrata-check sync --strict` fails CI when they differ.
 
@@ -357,15 +357,19 @@ on:
   push:
     branches:
       - main
+      - 'preview/**'
   pull_request:
 permissions:
   contents: read
 jobs:
   ci:
-    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.5.0
+    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.6.0
     permissions:
       contents: read
 ```
+
+`'preview/**'` runs CI on pushes to preview channel branches (section 12); it
+does nothing in a repository without one.
 
 `client-ci.yml` finds the tools itself and runs `npm run ci`,
 `illustrata-check sync --strict` and the template guard (section 8), then per
@@ -388,6 +392,7 @@ on:
   push:
     branches:
       - main
+      - 'preview/**'
   pull_request:
 permissions:
   contents: read
@@ -396,7 +401,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ci:
-    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.5.0
+    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.6.0
     permissions:
       contents: read
     with:
@@ -429,23 +434,74 @@ on:
   push:
     branches:
       - main
+      - 'preview/**'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   release-quotes:
     if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'
-    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.5.0
+    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.6.0
     permissions:
       contents: read
       id-token: write
     with:
       role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}
+      preview-role-arn: ${{ vars.ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN }}
       aws-region: ${{ vars.ILLUSTRATA_AWS_REGION }}
       bucket: ${{ vars.ILLUSTRATA_RELEASE_BUCKET }}
       tool-dir: tools/quotes
   release-dashboard:
-    # the same, with tool-dir: tools/dashboard
+    if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'
+    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.6.0
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}
+      preview-role-arn: ${{ vars.ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN }}
+      aws-region: ${{ vars.ILLUSTRATA_AWS_REGION }}
+      bucket: ${{ vars.ILLUSTRATA_RELEASE_BUCKET }}
+      tool-dir: tools/dashboard
+```
+
+A repository without a preview channel may leave out `'preview/**'` and
+`preview-role-arn`; it then publishes from `main` only, as before 0.6.0.
+Write every `with` value as literal text or exactly `${{ vars.<NAME> }}`:
+the PDF toolkit's workflow check accepts nothing else in a UI publish caller,
+and its triggers must be exactly a push to `main` (and `'preview/**'`) plus,
+optionally, `workflow_dispatch`.
+
+A repository that also holds PDF products puts its UI publish jobs in
+`.github/workflows/ui-release.yml`:
+
+```yaml
+name: UI Release
+on:
+  push:
+    branches:
+      - main
+      - 'preview/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ui-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release-illustration:
+    if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'
+    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.6.0
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}
+      preview-role-arn: ${{ vars.ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN }}
+      aws-region: ${{ vars.ILLUSTRATA_AWS_REGION }}
+      bucket: ${{ vars.ILLUSTRATA_RELEASE_BUCKET }}
+      tool-dir: ui/illustration
+      ci-command: npm run ui:ci
 ```
 
 Artifacts are named after the tool directory (`release-tools-<tool>`), so the
@@ -489,8 +545,23 @@ holds PDF products passes `tool-dir: ui/<tool>` and `ci-command: npm run ui:ci`.
 The template's `scripts/github-setup.sh` applies these and is safe to run
 again; set them by hand in a repository that did not come from the template.
 
-- **Environment** `staging-candidates`, deployments from `main` only. The
-  publish job runs in it.
+- **Environment** `staging-candidates`, deployment branches limited to
+  `main` (selected branches, not "protected branches"). The publish job of a
+  run on `main` runs in it.
+- **Environment** `staging-preview-screens`, only for a repository with a
+  preview channel (section 12): deployment branches limited to exactly the
+  channel branches, `preview/next` (one selected-branch entry per channel).
+  The publish job of a run on `preview/<channel>` runs in it. Do not use the
+  pattern `preview/*`: anyone with write access can create a branch such as
+  `preview/x` that matches it, and a workflow of their own on that branch
+  could then run in this environment and publish channel names with the
+  preview role. Protecting `preview/next` does not stop that, because the
+  rule matches the sibling branch, not `preview/next`. Also add a ruleset that
+  restricts creating `preview/**` branches to repository admins. Keep both
+  environment limits on from the start: the publish roles' trust names the
+  environment, not the branch, so these limits are what keep a preview branch
+  from the `main` role and `main` from the preview role. (`doctor --online`
+  accepts `preview/*` but reports it.)
 - **Repository variables.** The script sets them as repository variables:
   - `ILLUSTRATA_PUBLISH_ENABLED`: created as `false` when absent; an existing
     value is left alone. Set it to `true` once the repository should publish.
@@ -498,6 +569,11 @@ again; set them by hand in a repository that did not come from the template.
     role, from Illustrata.
   - `ILLUSTRATA_AWS_REGION` (`--region`) and `ILLUSTRATA_RELEASE_BUCKET`
     (`--bucket`): from Illustrata, the same for every client repository.
+  - `ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN`, only with a preview channel: the
+    repository's preview publish role
+    (`illustrata-dev-screens-publisher-<name>-preview`), from Illustrata.
+    The template's `scripts/github-setup.sh` does not create it or the
+    `staging-preview-screens` environment yet; add both by hand.
 
   Each value is required unless that repository variable is already set.
   Organization variables with the same names also work for the workflows
@@ -514,9 +590,15 @@ again; set them by hand in a repository that did not come from the template.
 An Illustrata maintainer adds the repository to the publisher configuration
 in the platform's Terraform (its immutable repository ID and its client keys)
 and applies it. That creates the repository's publish role, limited to
-`widget/releases/<clientKey>--*`, and the maintainer supplies its ARN with the
-shared region and bucket for `github-setup.sh` (section 6). Until it is
-applied the publish job is refused by AWS.
+`widget/releases/<clientKey>--*` and denied the names of the channels listed
+for that publisher (`<clientKey>--<channel>--*`; a publisher with no
+`channels` is denied none), and the
+maintainer supplies its ARN with the shared region and bucket for
+`github-setup.sh` (section 6). Until it is applied the publish job is refused
+by AWS. A publisher entry that lists `channels` (for example `["next"]`) also
+gets a preview role, `illustrata-dev-screens-publisher-<name>-preview`, which
+may write only `widget/releases/<clientKey>--<channel>--*`, write-once, and
+never a server module.
 
 ## 8. The template guard
 
@@ -584,3 +666,51 @@ export synthetic product/variant scenarios and implement capture/restore without
 calculation, autosave or other side effects. Verify the actual built release's
 select/comment/reopen loop, viewport preservation and continuous scrolling.
 Keep live authentication/integration validation separate from synthetic UI review.
+
+## 12. Channels
+
+A channel is the branch a build is published from. `main` publishes the
+plain name, `<clientKey>--<tool>`. A **preview channel** is a protected
+branch `preview/<channel>`, normally `preview/next`, and publishes the same
+tool under its own name, `<clientKey>--<channel>--<tool>` (for example
+`avocet--next--illustration`). Production refuses every channel name, so
+preview work never reaches it; staging treats each channel name as a separate
+tool ("Illustration (Next)") with its own builds and selections.
+
+- **Known channels:** `next`. A channel is a lower-case letter then up to 15
+  lower-case letters or digits, never `main`, and must be known to the
+  platform first; the SDK refuses others with the list.
+- **What changes in a channel build:** `embedType` in `release.json` and
+  `assets/calculator.json`, the release folder, and the name compiled into
+  `widget.js`, so the release ID differs from `main`'s. `clientKey`,
+  `calculatorKey`, `displayName` and `description` are unchanged (the portal
+  adds the channel label). The source manifest always keeps the plain name.
+- **Refused on a channel:** a grandfathered name without `<clientKey>--`, a
+  tool name containing `--`, and a server module (`api.entry`,
+  `assets/server/*`).
+- **Where the channel comes from.** Never implicitly. Without an option every
+  command builds the plain name, on any branch, so CI and local runs behave
+  as before. `--channel <name>` (on `illustrata-release validate` and
+  `build`, `illustrata-check release` and `screenshots`) builds a channel
+  locally; `--channel-from-ref` takes it from `GITHUB_REF`
+  (`refs/heads/main`: none; `refs/heads/preview/<channel>`: that channel;
+  anything else refused). Commands print the release name they used.
+- **Publishing.** `publish-release.yml` decides from the run's own ref:
+  `main` builds plain, publishes in `staging-candidates` with `role-arn`;
+  `preview/<channel>` builds with `--channel-from-ref`, publishes in
+  `staging-preview-screens` with `preview-role-arn`; any other ref (another
+  branch, a tag, a pull request ref, a manual run on a feature branch) fails
+  before anything builds. `illustrata-release publish` derives the channel
+  from `GITHUB_REF` again and refuses a release whose name does not match it
+  (a plain name from a preview branch, a channel name from `main`).
+- **Setting one up:** the platform lists the channel for the repository's
+  publisher (section 7); the repository gets the `staging-preview-screens`
+  environment and `ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN` (section 6) and the
+  `'preview/**'` triggers and `preview-role-arn` (section 4); then a repo
+  admin creates `preview/next` from `main` with the same branch rules, and a
+  ruleset that lets only admins create `preview/**` branches.
+  `npx illustrata-check doctor --online` checks the triggers, the variable,
+  and both environments' deployment branches.
+- **How work moves:** branch from `main`, merge into `preview/next` for early
+  feedback, then open a pull request from the same branch into `main`. Never
+  merge a preview branch into a feature branch or into `main`.

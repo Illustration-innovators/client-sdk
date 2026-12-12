@@ -206,6 +206,22 @@ outside the tool. Each refused import names the rule it breaks.
   staging. Publishing never activates anything: a person selects, tests and
   approves each release in the admin portal.
 
+### Channels
+
+- `main` publishes each tool as `<clientKey>--<tool>`. A preview branch
+  `preview/<channel>` (normally `preview/next`), where the repository has
+  one, publishes it as `<clientKey>--<channel>--<tool>`: a separate tool in
+  staging that production refuses. The release workflow chooses the name,
+  environment and role from the branch; nothing in this repository does.
+- The manifest always keeps the plain name. Never write a channel into
+  `embedType`, and never add a channel or a release name to a workflow.
+- A feature branches from `main`, may merge into `preview/next` for early
+  feedback, then reaches `main` by its own pull request. Never merge a preview
+  branch into a feature branch or into `main`.
+- Locally, `--channel next` on `illustrata-release build` or
+  `illustrata-check release` builds the channel name; without it every
+  command builds the plain name.
+
 ### Hosted Tool UI reviews
 
 - For a new or substantially changed Hosted Tool UI, follow the SDK's
