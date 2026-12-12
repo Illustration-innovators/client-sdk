@@ -110,7 +110,13 @@ jobs:
           echo "$out" | grep -q "pdf/myga/product.ts  rule: a release reads only ui/unscoped/"
       - name: The template guard refuses the template's clientKey
         run: |
-          copy="$RUNNER_TEMP/guard"
+          # The copy stays beside the other fixtures: their illustrata.config
+          # imports the SDK source by relative path (../../src/...) and Tailwind
+          # from this checkout, and template-guard loads the root config (a
+          # config that fails to load is an error). Elsewhere it would not
+          # resolve, which is not what this step tests.
+          copy="fixtures/.guard-copy"
+          rm -rf "$copy"
           cp -R fixtures/tailwind-client "$copy"
           node -e 'const fs=require("fs");const f=process.argv[1];const m=JSON.parse(fs.readFileSync(f));m.clientKey="example";m.embedType="example--tailwind-client";fs.writeFileSync(f,JSON.stringify(m,null,2))' "$copy/calculator.manifest.json"
           cd "$copy"

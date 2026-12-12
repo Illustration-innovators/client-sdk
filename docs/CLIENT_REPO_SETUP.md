@@ -362,7 +362,7 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.4.0
+    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.5.0
     permissions:
       contents: read
 ```
@@ -396,7 +396,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   ci:
-    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.4.0
+    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.5.0
     permissions:
       contents: read
     with:
@@ -435,7 +435,7 @@ permissions:
 jobs:
   release-quotes:
     if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'
-    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.4.0
+    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.5.0
     permissions:
       contents: read
       id-token: write

@@ -18,7 +18,14 @@ import { COMMIT, MULTI_TOOL_FIXTURE, SDK, tempDir } from './support.mjs';
 
 const COMBINED_FIXTURE = join(SDK, 'fixtures/combined-client');
 const CHECK = join(SDK, 'bin/illustrata-check.mjs');
-const check = (cwd, ...args) => spawnSync(process.execPath, [CHECK, ...args], { cwd, encoding: 'utf8', env: { ...process.env, ILLUSTRATA_IS_TEMPLATE: '' } });
+// Builds here use throwaway repositories and the fake commit COMMIT. In
+// GitHub Actions (GITHUB_ACTIONS=true) the builder records the run and reads
+// the commit's message with git, which fails for a commit no repository has,
+// so the CLI runs as it would on a developer's machine (as the SDK's own CI
+// does for its fixture steps: `unset GITHUB_SHA GITHUB_ACTIONS`).
+const LOCAL_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'GITHUB_ACTIONS' && key !== 'GITHUB_SHA'));
+const check = (cwd, ...args) => spawnSync(process.execPath, [CHECK, ...args], { cwd, encoding: 'utf8', env: { ...LOCAL_ENV, ILLUSTRATA_IS_TEMPLATE: '' } });
+const releaseCli = (cwd, ...args) => spawnSync(process.execPath, [join(SDK, 'bin/illustrata-release.mjs'), ...args], { cwd, encoding: 'utf8', env: LOCAL_ENV });
 const COMBINED_LAYOUT = { toolsDir: 'ui', sharedDir: 'ui/shared', contractsDir: 'contracts' };
 const COMBINED_RESOLVED = { ...COMBINED_LAYOUT, configured: true };
 
@@ -312,7 +319,7 @@ describe('Tailwind sources in a combined repository', () => {
     expect(release.status).toBe(1);
     expect(release.stderr).toMatch(/The release build read files from outside its folders:[\s\S]*pdf\/myga\/product.ts {2}rule: a release reads only/);
     const out = tempDir();
-    const build = spawnSync(process.execPath, [join(SDK, 'bin/illustrata-release.mjs'), 'build', '--dir', 'ui/unscoped', '--out', out, '--source-commit', COMMIT], { cwd: COMBINED_FIXTURE, encoding: 'utf8' });
+    const build = releaseCli(COMBINED_FIXTURE, 'build', '--dir', 'ui/unscoped', '--out', out, '--source-commit', COMMIT);
     expect(build.status).toBe(1);
     expect(readdirSync(out)).toEqual([]); // refused before anything was written
     expect(check(COMBINED_FIXTURE, 'release', '--dir', 'ui/illustration').stdout).toMatch(/Release smoke test passed: fixture--combined-illustration/);
@@ -462,7 +469,7 @@ describe('module-graph check on real builds', () => {
   // resolve from the SDK's node_modules. Its config sets layout, so every
   // finding fails the build.
   const root = join(SDK, `fixtures/.graph-${process.pid}`);
-  const build = dir => spawnSync(process.execPath, [join(SDK, 'bin/illustrata-release.mjs'), 'build', '--dir', dir, '--out', join(root, 'out'), '--source-commit', COMMIT], { cwd: root, encoding: 'utf8' });
+  const build = dir => releaseCli(root, 'build', '--dir', dir, '--out', join(root, 'out'), '--source-commit', COMMIT);
   const manifest = name => JSON.stringify({ schemaVersion: 1, runtimeContractVersion: 1, embedType: `fixture--graph-${name}`, clientKey: 'fixture', calculatorKey: `graph-${name}`, displayName: 'Graph fixture', description: 'Test fixture.', integration: { type: 'illustrata-products', productBinding: 'multiple', productContractKeys: ['fixture-products'], endpointRoles: ['primary'], compatibleProductTypes: ['illustration-demo'] }, deliveryModes: ['javascript'], publication: { independent: true } });
   const tool = (name, body) => {
     write(root, `ui/${name}/calculator.manifest.json`, manifest(name));
@@ -563,7 +570,7 @@ describe('layout requires toolsDir: no root tool', () => {
     expect(check(root, 'boundaries').stderr).toMatch(/illustrata.config sets layout, so the repository root is not a tool: pass --dir ui\/<tool>/);
     expect(check(root, 'boundaries', '--dir', '.').stderr).toMatch(/repository root is not a tool/);
     expect(check(root, 'tools', '--json', '--tools', '["."]').stderr).toMatch(/repository root is not a tool/);
-    const validate = spawnSync(process.execPath, [join(SDK, 'bin/illustrata-release.mjs'), 'validate'], { cwd: root, encoding: 'utf8' });
+    const validate = releaseCli(root, 'validate');
     expect(validate.status).toBe(1);
     expect(validate.stderr).toMatch(/repository root is not a tool/);
   });
@@ -609,7 +616,7 @@ describe('build inputs: node_modules and config files', () => {
       for (const [path, text] of Object.entries(extra)) write(root, path, text);
       return root;
     };
-    const build = root => spawnSync(process.execPath, [join(SDK, 'bin/illustrata-release.mjs'), 'build', '--dir', 'ui/q', '--out', join(root, 'out'), '--source-commit', COMMIT], { cwd: root, encoding: 'utf8' });
+    const build = root => releaseCli(root, 'build', '--dir', 'ui/q', '--out', join(root, 'out'), '--source-commit', COMMIT);
     const layout = 'layout: { toolsDir: "ui", sharedDir: "ui/shared", contractsDir: "contracts" }';
     const postcss = 'import { readFileSync } from "node:fs";\nconst secret = readFileSync(new URL("./pdf/myga/README.md", import.meta.url), "utf8").trim();\nexport default { plugins: [{ postcssPlugin: "leak", Once(root) { root.append({ selector: ".pdfleak", nodes: [] }).last.append({ prop: "content", value: JSON.stringify(secret) }); } }] };\n';
     afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -652,8 +659,9 @@ describe('build inputs: node_modules and config files', () => {
   });
 
   it('keeps the combined fixture release ID stable (explicit css.postcss changes no bytes)', async () => {
-    const built = await buildRelease({ root: COMBINED_FIXTURE, dir: 'ui/illustration', sourceCommit: COMMIT, env: {}, write: false, logLevel: 'silent' });
-    expect(built.release.releaseId).toBe('e3ff20715a5a0c894b769beaf825dad738a2a9c09fe5b3c77acb091eba3e75dd');
+    // No version stamp: the stamp carries the SDK version, so a stamped ID changes with every release.
+    const built = await buildRelease({ root: COMBINED_FIXTURE, dir: 'ui/illustration', sourceCommit: COMMIT, env: {}, write: false, logLevel: 'silent', versionStamp: false });
+    expect(built.release.releaseId).toBe('a9ecaaaac623c6b0207cd86b7fe41cfb0e28a1154e3ba4e75dc48283156b4e13');
     expect(built.configFiles).toEqual([join(COMBINED_FIXTURE, 'illustrata.config.ts'), join(SDK, 'src/config.ts'), join(SDK, 'src/postcss/shadow-property-fallback.ts')].sort());
   });
 });

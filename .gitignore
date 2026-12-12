@@ -10,3 +10,4 @@ npm-debug.log*
 coverage/
 fixtures/.graph-*/
 fixtures/.graph-cfg-*/
+fixtures/.guard-copy/
