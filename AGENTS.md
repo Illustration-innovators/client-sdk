@@ -14,6 +14,7 @@ Read this file before changing anything.
 | `lib/descriptor.mjs`, `lib/release.mjs` | Manifest rules, canonical descriptor, release identity | Must match the platform registrar exactly |
 | `lib/build.mjs` | The release builder | Changes release bytes |
 | `lib/publish.mjs` | The staging publisher | Security-relevant |
+| `lib/channel.mjs` | Release channel names, the ref rule and the publish guard | Security-relevant; must match the platform's `release-names.ts` |
 | `lib/checks/` | Boundaries, styles (Tailwind and stylesheet scope), sources (the release build's module-graph and config-input check), removal, smoke test, sync, drift | Client CI and the publish workflow depend on them |
 | `src/contract`, `src/products`, `src/preview`, `src/postcss`, `src/config.ts` | Types and helpers client repositories import | Breaking a type is a breaking change |
 | `.github/workflows/publish-release.yml` | Reusable workflow every client repository calls | Security-relevant |
@@ -45,6 +46,16 @@ Read this file before changing anything.
   credentials, AWS account IDs, bucket names, role ARNs, internal hostnames
   beyond the public API, or client data. Client names appear only in examples
   that are already public.
+- **Channels.** The channel, the GitHub environment and the AWS role are
+  chosen from the run's own ref (`github.ref` / `GITHUB_REF`), never from a
+  workflow input or a repository file: `refs/heads/main` publishes plain
+  names (`staging-candidates`, `role-arn`); `refs/heads/preview/<channel>`
+  publishes `<clientKey>--<channel>--<tool>` (`staging-preview-screens`,
+  `preview-role-arn`); every other ref is refused. A build without
+  `--channel`/`--channel-from-ref` must stay byte-identical to a build from
+  before channels. `KNOWN_RELEASE_CHANNELS` follows the platform's list
+  (monorepo `packages/db/src/release-names.ts`): add a channel there first.
+  Channel builds never carry a server module.
 - **Versions.** Every user-visible change gets a changeset (`npx changeset`).
   Breaking changes are majors, with the required platform change named.
 - **No client code.** Nothing specific to one client belongs here. Client
