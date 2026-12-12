@@ -32,6 +32,9 @@ const codeowners = '# Review for release identity and trust\n/tools/*/calculator
 function multiToolRepo() {
   const root = tempDir();
   cpSync(MULTI_TOOL_FIXTURE, root, { recursive: true });
+  // The fixture's config imports the SDK source by a relative path that does
+  // not resolve from a copy; a config that fails to load is an error.
+  write(root, 'illustrata.config.ts', 'export default {};\n');
   write(root, 'package.json', '{ "name": "fixture-ui", "private": true }\n');
   write(root, '.github/workflows/ci.yml', ciCaller);
   write(root, '.github/workflows/release.yml', `name: Release\non:\n  push:\njobs:\n${releaseJob('release-alpha', 'tools/alpha')}${releaseJob('release-beta', '"tools/beta"')}`);
@@ -45,6 +48,7 @@ function multiToolRepo() {
 function rootRepo() {
   const root = tempDir();
   cpSync(FIXTURE, root, { recursive: true });
+  write(root, 'illustrata.config.ts', 'export default {};\n');
   write(root, 'package.json', '{ "name": "fixture-ui", "private": true }\n');
   write(root, '.github/workflows/ci.yml', ciCaller);
   write(root, '.github/workflows/release.yml', `jobs:\n${releaseJob('release')}`);

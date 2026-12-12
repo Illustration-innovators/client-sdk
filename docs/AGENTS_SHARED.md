@@ -46,8 +46,17 @@ from a task here.
   `illustrata.config.ts` wins). Pass `--dir tools/<tool>` to
   `illustrata-release build` and `validate` and to `illustrata-check
   boundaries`, `removal`, `release` and `screenshots`.
+- **Screens and PDF products in one repository:** the root
+  `illustrata.config.ts` sets `layout` (for example `toolsDir: "ui"`,
+  `sharedDir: "ui/shared"`, `contractsDir: "contracts"`). Tools live in
+  `ui/<tool>/`, shared UI code in `ui/shared/`, plain data and types both
+  sides agree on in `contracts/`, and PDF products in `pdf/` (built and
+  checked by the PDF toolkit, never imported by a tool). Pass
+  `--dir ui/<tool>`. The UI's checks run through the repository's UI-only
+  scripts (`npm run ui:ci`), so they never need the PDF tooling.
 
-Paths below (`src/`, the manifest) are relative to the tool directory.
+Paths below (`src/`, the manifest) are relative to the tool directory. Where
+a rule says `shared/`, read the repository's `layout.sharedDir`.
 
 ### Import zones
 
@@ -64,7 +73,12 @@ deleted without touching the rest.
 | product | `src/products/<key>/` | its own folder, products-root, template, contract, shared |
 | root | `src/*.ts(x)` | root, registry, products-root, template, contract, shared, the manifest |
 | demo | `src/demo/` | anything; nothing outside demo imports demo |
-| shared | `shared/` (several-tools layout, checked with `--dir`) | shared only |
+| shared | `shared/` (several-tools layout, checked with `--dir`) | shared only (and contracts) |
+| contracts | `layout.contractsDir`, such as `contracts/` (only when set) | contracts only |
+
+When `layout.contractsDir` is set, every zone above may also import it.
+Without it, an import from `contracts/` is refused like any other folder
+outside the tool. Each refused import names the rule it breaks.
 
 - The template never imports a product: not a type, a constant or a results
   component.
@@ -75,6 +89,12 @@ deleted without touching the rest.
   line; the removal check edits it mechanically.
 - In the several-tools layout a tool never imports another tool, and
   `shared/` never imports a tool. Code two tools need moves into `shared/`.
+- A tool never imports a PDF product (`pdf/`). What the screen and the PDF
+  product must agree on (product codes, value codes, field names, fixtures)
+  goes in `contracts/` as plain data and types. Enforced: a contracts file
+  imports only other contracts files (no packages, `node:` built-ins or `#`
+  imports). Convention, not checked: no code that runs (functions, side
+  effects); keep it to constants and types.
 
 ### Product module rules
 
@@ -128,10 +148,16 @@ deleted without touching the rest.
 - Never add a styling library that writes into the page head (CSS-in-JS, MUI,
   Bootstrap). A headless component library (Radix, React Aria) is fine when
   its portals render inside the shadow root.
-- Several-tools layout: each tool's stylesheet uses `@import "tailwindcss"
-  source(none);` plus `@source` for the tool's `src/` and `shared/` only, with
-  `@source not "./demo"` for the local preview, or every tool ships every
-  tool's classes (`CLIENT_REPO_SETUP.md` section 3).
+- Several-tools layout, and any repository that also holds PDF products:
+  each tool's stylesheet uses `@import "tailwindcss" source(none);` plus
+  `@source` for the tool's `src/` and the shared folder only, with
+  `@source not "./demo"` for the local preview. Otherwise Tailwind scans the
+  whole repository: every tool ships every tool's classes, and a word in a
+  PDF product's file changes the UI build (`CLIENT_REPO_SETUP.md` section 3).
+  `illustrata-check styles --dir <tool>` checks this (in CI and before
+  publishing); with `layout` set, so does the release build, which refuses
+  any file read from outside the tool, the shared and contracts folders,
+  `node_modules` and the SDK runtime.
 - `launchContext`, `hostedToolUser` and `workspace` are optional. Treat them as
   absent unless the delivery mode provides them. Using one for a new feature is
   a design decision to make with the platform team.
@@ -205,9 +231,10 @@ deleted without touching the rest.
 ### Before opening a pull request
 
 ```bash
-npm run ci
+npm run ci                          # npm run ui:ci in a repository with PDF products
 npx illustrata-release build        # add --dir tools/<tool> for each tool
 npx illustrata-check release        # add --dir tools/<tool> for each tool
+npx illustrata-check styles --dir tools/<tool>   # each tool in a subfolder
 npx illustrata-check removal <key>  # each changed product, on a clean tree; --dir as above
 ```
 

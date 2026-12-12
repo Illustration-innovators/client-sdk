@@ -14,7 +14,7 @@ Read this file before changing anything.
 | `lib/descriptor.mjs`, `lib/release.mjs` | Manifest rules, canonical descriptor, release identity | Must match the platform registrar exactly |
 | `lib/build.mjs` | The release builder | Changes release bytes |
 | `lib/publish.mjs` | The staging publisher | Security-relevant |
-| `lib/checks/` | Boundaries, removal, smoke test, sync, drift | Client CI depends on them |
+| `lib/checks/` | Boundaries, styles (Tailwind and stylesheet scope), sources (the release build's module-graph and config-input check), removal, smoke test, sync, drift | Client CI and the publish workflow depend on them |
 | `src/contract`, `src/products`, `src/preview`, `src/postcss`, `src/config.ts` | Types and helpers client repositories import | Breaking a type is a breaking change |
 | `.github/workflows/publish-release.yml` | Reusable workflow every client repository calls | Security-relevant |
 | `docs/AGENTS_SHARED.md` | Copied into every client repository's AGENTS.md | Changes what every client's agents are told |

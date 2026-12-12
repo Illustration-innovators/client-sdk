@@ -6,7 +6,8 @@
 #   name: CI
 #   on:
 #     push:
-#       branches: [main]
+#       branches:
+#         - main
 #     pull_request:
 #   permissions:
 #     contents: read
@@ -16,17 +17,23 @@
 #       permissions:
 #         contents: read
 #
+# A repository that also holds PDF products adds `with:` and
+# `ci-command: npm run ui:ci`, so this CI runs only the UI's checks.
+#
 # It finds the tools itself (`illustrata-check tools`): the repository root
 # when it holds calculator.manifest.json, otherwise every tools/<tool>/ with
-# one. Jobs:
-#   verify       npm run ci, `illustrata-check sync --strict`, and a guard that
+# one (or every <layout.toolsDir>/<tool>/ when illustrata.config sets it).
+# Jobs:
+#   verify       the `ci-command` input (default `npm run ci`),
+#                `illustrata-check sync --strict`, and a guard that
 #                fails while a tool keeps the template's clientKey "example"
 #                (a GitHub template repository itself is exempt)
-#   tool         per tool: boundaries, manifest validation, release build and
-#                smoke test
+#   tool         per tool: boundaries, stylesheet scope, manifest validation,
+#                release build (with its module-graph check) and smoke test
 #   removal      per tool and product folder (<tool>/src/products/<product>/):
 #                the tool still works without that product. Skipped when no
-#                tool has product folders
+#                tool has product folders. Its type check and test commands
+#                come from illustrata.config `checks.removal`
 #   screenshots  pull requests only, per tool: PNGs at phone and desktop width,
 #                for the products in illustrata.config `checks.smoke.products`
 #                (needs `playwright` as a dev dependency)
@@ -48,6 +55,10 @@ on:
         description: Screenshot each tool on pull requests.
         type: boolean
         default: true
+      ci-command:
+        description: The repository's own checks, run in the verify job. A repository that also holds PDF products runs only the UI's, for example npm run ui:ci.
+        type: string
+        default: npm run ci
 
 permissions:
   contents: read
@@ -86,7 +97,13 @@ jobs:
           TOOLS: ${{ inputs.tools }}
           ILLUSTRATA_IS_TEMPLATE: ${{ github.event.repository.is_template }}
         run: npx --no-install illustrata-check template-guard --tools "$TOOLS"
-      - run: npm run ci
+      - name: Repository checks (ci-command)
+        env:
+          CI_COMMAND: ${{ inputs.ci-command }}
+        run: |
+          if [ -z "$(printf '%s' "$CI_COMMAND" | tr -d '[:space:]')" ]; then echo "The ci-command input is empty."; exit 1; fi
+          echo "> $CI_COMMAND"
+          bash -eo pipefail -c "$CI_COMMAND"
       - name: Workflow references and AGENTS.md match the installed SDK
         run: npx --no-install illustrata-check sync --strict
 
@@ -113,6 +130,10 @@ jobs:
         env:
           TOOL_DIR: ${{ matrix.tool }}
         run: npx --no-install illustrata-check boundaries --dir "$TOOL_DIR"
+      - name: Stylesheet scope
+        env:
+          TOOL_DIR: ${{ matrix.tool }}
+        run: npx --no-install illustrata-check styles --dir "$TOOL_DIR"
       - name: Manifest
         env:
           TOOL_DIR: ${{ matrix.tool }}

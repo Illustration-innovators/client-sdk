@@ -26,14 +26,15 @@ them.
 | Command | What it does |
 | --- | --- |
 | `illustrata-release validate` | Checks `calculator.manifest.json` and `illustrata.config.ts` against the platform's rules |
-| `illustrata-release build` | Builds `widget.js`, `assets/calculator.json` and `release.json` under `dist/widget-releases/<embedType>/<releaseId>/` |
+| `illustrata-release build` | Builds `widget.js`, `assets/calculator.json` and `release.json` under `dist/widget-releases/<embedType>/<releaseId>/`; every file the build read must come from the tool, the shared and contracts folders, `node_modules` or the SDK runtime (an error once `layout` is set, else a warning) |
 | `illustrata-release publish` | Uploads one built release to the staging bucket, write-once, `release.json` last (CI only) |
 | `illustrata-check release` | Builds the release and mounts it in a simulated browser: Shadow DOM, stylesheet, no uncaught errors |
 | `illustrata-check screenshots` | Builds the release and saves a full-page PNG per product at phone and desktop width in Chromium (needs `playwright` as a dev dependency) |
-| `illustrata-check boundaries` | Import rules: the template never imports a product, products never import each other; with `--dir`, tools import only `shared/` and never each other |
-| `illustrata-check removal <product>` | Deletes a product module and proves the UI still typechecks, tests and builds |
-| `--dir <tool dir>` | On `illustrata-release validate`/`build` and `illustrata-check boundaries`/`removal`/`release`/`screenshots`: run for one tool of a multi-tool repository (`tools/<tool>/`). Without it the tool is the repository root |
-| `illustrata-check tools [--json] [--products]` | Lists the repository's tool directories (`.` for a root tool, else `tools/<tool>`); `--products` pairs each with its product folders. The CI matrices come from it |
+| `illustrata-check boundaries` | Import rules: the template never imports a product, products never import each other; with `--dir`, tools import only `shared/` and never each other; with `layout.contractsDir`, tools and `shared/` may also import the contracts folder. Each refusal names the rule |
+| `illustrata-check styles` | A tool's stylesheets (and the shared and contracts folders') limit Tailwind with `source(none)` and import nothing from outside them; with `--dir` (a warning unless `layout` is set) |
+| `illustrata-check removal <product>` | Deletes a product module and proves the UI still typechecks, tests and builds (`checks.removal.typecheckCommand` / `testCommand` choose the commands) |
+| `--dir <tool dir>` | On `illustrata-release validate`/`build` and `illustrata-check boundaries`/`removal`/`release`/`screenshots`/`styles`: run for one tool of a multi-tool repository (`tools/<tool>/`). Without it the tool is the repository root |
+| `illustrata-check tools [--json] [--products]` | Lists the repository's tool directories (`.` for a root tool, else `tools/<tool>`, or `<layout.toolsDir>/<tool>`); `--products` pairs each with its product folders. The CI matrices come from it |
 | `illustrata-check template-guard` | Fails while a tool keeps the template's placeholder clientKey `example` (setup script not run); a template repository passes `--template` |
 | `illustrata-check doctor [--online]` | Setup preflight: manifests, CI and release workflows per tool, CODEOWNERS, `.gitignore`, `.env.local`. `--online` also checks the SDK version on npm and, through the GitHub CLI, the repository variables, environment and ruleset. Exits 1 when something is missing |
 | `illustrata-check sync` | The SDK workflow references and AGENTS.md shared section match the installed SDK |
@@ -71,6 +72,16 @@ release workflow with one job per tool calling
 [`publish-release.yml`](.github/workflows/publish-release.yml), a GitHub
 environment and variables, a ruleset on `main`, and the shared AGENTS.md
 section from `npx illustrata-sdk sync`.
+
+### Screens and PDF products in one repository
+
+A client repository can also hold its PDF products
+(`@illustrata/illustrations-kit`). The root `illustrata.config.ts` then sets
+`layout` (`toolsDir`, `sharedDir`, `contractsDir`, for example `ui`,
+`ui/shared`, `contracts`) and `checks.removal.typecheckCommand` /
+`testCommand`, and its workflows pass `ci-command: npm run ui:ci`, so UI CI
+never needs the PDF tooling. Every setting defaults to today's behaviour. See
+[docs/CLIENT_REPO_SETUP.md](docs/CLIENT_REPO_SETUP.md) section 3.
 
 ## Guarantees
 

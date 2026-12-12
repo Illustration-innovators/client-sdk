@@ -128,7 +128,9 @@ own name rather than borrowing the real tool's. See
 
 ## 3. Layouts
 
-Two layouts are supported. `npx illustrata-check tools` prints which tools a
+Two layouts are supported, and a repository that also holds PDF products
+moves either into its own folders (see "Screens and PDF products in one
+repository" below). `npx illustrata-check tools` prints which tools a
 repository has, and the reusable CI finds them the same way.
 
 **One tool at the root:** `calculator.manifest.json`, `illustrata.config.ts`
@@ -147,7 +149,9 @@ tools/<tool>/    calculator.manifest.json, src/ (template/, products/, demo/, in
 
 Pass `--dir tools/<tool>` to `illustrata-release validate` and `build` and to
 `illustrata-check boundaries`, `removal`, `release` and `screenshots`
-(`--dir .` is the root layout, identical to leaving it out). The tool's own
+(`--dir .` is the root layout, identical to leaving it out). The folder
+names `tools/` and `shared/` are the defaults; `layout` in the root config
+changes them (below). The tool's own
 `illustrata.config` is used if it has one, otherwise the root one; paths under
 `checks` resolve from the tool directory. With `--dir`, every zone of a tool
 except `contract` may import `shared/`, `shared/` may import only `shared/`
@@ -209,6 +213,134 @@ used only in the preview or in `tests/` never reaches the release
 @import "../../../shared/theme.css";
 ```
 
+### Screens and PDF products in one repository
+
+A client repository can hold its screens (this SDK) and its PDF products
+(`@illustrata/illustrations-kit`) together, with one `package.json`:
+
+```text
+contracts/       plain data and types both sides agree on (product codes,
+                 value codes, field names, fixtures); no packages, no code that runs
+pdf/<key>/       PDF products, built and checked by the PDF toolkit
+ui/<tool>/       calculator.manifest.json, tsconfig.json, src/, tests/
+ui/shared/       UI code shared by the tools
+package.json, illustrata.config.ts, tsconfig.json
+```
+
+Tell the SDK where things are with `layout` in the root
+`illustrata.config.ts` (only the root config may set it; a tool's config that
+sets it is refused):
+
+```ts
+export default defineIllustrataConfig({
+  plugins: [tailwindcss()],
+  css: { postcss: { plugins: [shadowPropertyFallback()] } },
+  layout: {
+    toolsDir: "ui",           // tools are ui/<tool>/
+    sharedDir: "ui/shared",   // the shared zone
+    contractsDir: "contracts" // tools and ui/shared/ may import it
+  },
+  checks: {
+    removal: {
+      typecheckCommand: "npm run ui:check-types",
+      testCommand: "npm run ui:test",
+    },
+  },
+});
+```
+
+| Setting | Default (every existing repository) | What it changes |
+| --- | --- | --- |
+| `layout.toolsDir` | the root when it holds `calculator.manifest.json`, else `tools/` | `illustrata-check tools`, `template-guard`, `doctor` and the reusable CI find every `<toolsDir>/<tool>/` with a manifest, and nothing else |
+| `layout.sharedDir` | `shared` | the folder `boundaries --dir`, `styles` and the module-graph check treat as the shared zone; never a tool, even with a manifest |
+| `layout.contractsDir` | none | adds a `contracts` zone: every zone of a tool and the shared folder may import it; it imports only other contracts files (no packages, `node:` built-ins or `#` imports) and is checked too. Never a tool. Without it an import from `contracts/` is refused like any folder outside the tool |
+| `checks.removal.typecheckCommand` | `npm run check-types` | the type check `illustrata-check removal` runs without the product |
+| `checks.removal.testCommand` | `npm test` | the tests `illustrata-check removal` runs without the product |
+
+Folders are relative to the repository root, without `..`, a leading `-` or
+a leading or trailing slash, and never `node_modules` or inside it. The shared
+folder may sit beside the tools (`ui/shared`) but not inside a tool
+(`ui/<tool>/shared`), and the contracts folder never sits in the tools folder.
+Zones are decided on real paths, so a symbolic link cannot relabel a folder.
+A tool's own folder outside `src/` (for example `standalone/index.html?raw`)
+may be imported by the tool. Comments are ignored; import-like text inside a
+string is still read as an import. Without `layout`, findings the 0.4.0 check
+did not make (`.js` files, `require`, `import.meta.glob` and the like) are
+warnings, so nothing that passed before fails.
+A tool never imports `pdf/`, and a refused import names the rule it breaks,
+for example `rule: a tool imports only its own folder, ui/shared/ and
+contracts/`.
+
+Setting `layout` also turns two checks from warnings into errors:
+
+- `illustrata-check styles --dir <tool>`: the stylesheet scope rules below.
+- The module-graph check of `illustrata-release build` and
+  `illustrata-check release`: every file the build read (each module, CSS
+  `@import`, `new URL` asset, `import.meta.glob` match, `#` import, workspace
+  package and file Tailwind scanned) must be in the tool, the shared folder,
+  the contracts folder, `node_modules` or the SDK runtime. A refused build
+  writes nothing. Without `layout` (every repository before it existed) both
+  only print a warning.
+
+A release's bytes, and so its ID, depend on everything the build reads: the
+tool's files, what it imports from the shared and contracts folders, its
+packages and the SDK runtime, every file its stylesheet lets Tailwind scan,
+and the root and tool `illustrata.config.*` with everything they import. The
+root config files are part of every screen's build inputs: a change there
+(or in a root-level file a config imports) can change every tool's release.
+That is why the stylesheet must limit Tailwind's sources, and why, with
+`layout` set:
+
+- the build checks what each illustrata.config imports: the config files,
+  files directly in the repository root, the tool, shared and contracts
+  folders, the repository's `node_modules` and anything outside the
+  repository are allowed; a file in another folder (`pdf/`) refuses the
+  build. A config that reads files itself (`readFileSync`) is not seen:
+  don't;
+- Vite no longer searches for a PostCSS config file. The config's own
+  inline `css.postcss` is used, or none; a `css.postcss` path, and a
+  `postcss.config.*`, `.postcssrc*` or `package.json` `"postcss"` at the
+  repository root, are refused. Without `layout` both behave as before, so existing releases are
+  unchanged;
+- `node_modules` counts only as the repository's own `node_modules/` (by
+  real path): a package under `pdf/node_modules/` is a PDF file.
+
+Setting `layout` requires `layout.toolsDir`: a repository that sets it never
+has a tool at its root.
+
+The PDF tests need Typst, which the UI's CI runners do not have. Give the
+repository namespaced scripts and point the UI's checks at the UI-only ones:
+`ui:check-types` and `ui:test` for the removal check (above), and a `ui:ci`
+script (for example `npm run ui:check-types && npm run ui:test`) for the
+`ci-command` input of `client-ci.yml` and `publish-release.yml` (section 4).
+Root `npm test` can still run both sides locally.
+
+Unless the stylesheet limits it, Tailwind scans the whole repository, so a
+class-like word in a PDF product's file reaches the UI bundle and changes its
+build ID. `illustrata-check styles` (in `client-ci.yml` per tool and in
+`publish-release.yml`'s build job; `doctor` reports the same) checks every
+stylesheet of the tool, the shared folder and the contracts folder, comments
+ignored:
+
+- every `@import` of `tailwindcss` or `tailwindcss/*` (split imports too) and
+  every `@tailwind` directive carries exactly `source(none)`;
+- every `@source` path (`@source not` and `@source inline(...)` aside),
+  every relative `@import`, `@plugin`, `@config` and `@reference`, and every
+  file named in `url()` or `image-set()` (`/x` means the repository root)
+  stays inside the tool, the shared folder or the contracts folder.
+
+It applies to every tool in a subfolder; in a several-tools repository
+without `layout` a problem is a warning, with `layout` an error.
+
+```css
+/* ui/<tool>/src/styles.css */
+@import "tailwindcss" source(none);
+@source "./";
+@source not "./demo";
+@source "../../shared";
+@import "../../shared/theme.css";
+```
+
 ## 4. Workflows
 
 Both workflows call reusable workflows in this repository. The `@v...` tag in
@@ -223,7 +355,8 @@ together, and `illustrata-check sync --strict` fails CI when they differ.
 name: CI
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   pull_request:
 permissions:
   contents: read
@@ -236,12 +369,47 @@ jobs:
 
 `client-ci.yml` finds the tools itself and runs `npm run ci`,
 `illustrata-check sync --strict` and the template guard (section 8), then per
-tool the boundaries check, manifest validation and release smoke test, a
+tool the boundaries check, the stylesheet scope check, manifest validation
+and the release build (with its module-graph check) and smoke test, a
 removal check per product folder (`<tool>/src/products/<product>/`) and, on
 pull requests, screenshots at phone and desktop width for the products in
 `checks.smoke.products`. Inputs: `tools` (a JSON array; empty finds them),
-`node-version`, `screenshots`. Every job is read-only, with no secrets and no
-cloud credentials.
+`node-version`, `screenshots`, `ci-command` (default `npm run ci`). Every job
+is read-only, with no secrets and no cloud credentials.
+
+A repository that also holds PDF products (section 3) runs only the UI's
+checks, from `.github/workflows/ui-ci.yml`. Give it its own concurrency group:
+the PDF toolkit's caller uses `pdf-ci-...`, and two workflows with the same
+group cancel each other.
+
+```yaml
+name: UI CI
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ui-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ci:
+    uses: Illustration-innovators/client-sdk/.github/workflows/client-ci.yml@v0.4.0
+    permissions:
+      contents: read
+    with:
+      ci-command: npm run ui:ci
+```
+
+Write workflow files in block style, as here: the PDF toolkit's workflow
+check refuses flow collections (`[main]`, `{ ... }`). In a repository that
+also holds PDF products, put the UI callers in files of their own,
+`.github/workflows/ui-ci.yml` (the `ci` job above) and
+`.github/workflows/ui-release.yml` (the release jobs below): the PDF toolkit
+requires each workflow file that calls one of its reusable workflows to hold
+that one job, so the two toolkits' callers never share a file.
 
 The repository needs a committed `package-lock.json` (every job installs
 with `npm ci`), a `ci` script that runs its own checks (for example
@@ -259,7 +427,8 @@ has one job and leaves out `tool-dir`.
 name: Release
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
@@ -280,9 +449,13 @@ jobs:
 ```
 
 Artifacts are named after the tool directory (`release-tools-<tool>`), so the
-jobs do not collide. Each call runs the repository's `npm run ci` in its
-verify job, so it runs once per tool. Optional inputs: `smoke-products`,
-`node-version`.
+jobs do not collide. Each call runs the repository's `npm run ci` (the
+`ci-command` input) in its verify job, so it runs once per tool. Its build
+job, which holds no credentials, runs the tool's boundaries and stylesheet
+checks itself and the build's module-graph check, so publishing never depends
+on what `ci-command` includes. Optional
+inputs: `smoke-products`, `node-version`, `ci-command`. A repository that also
+holds PDF products passes `tool-dir: ui/<tool>` and `ci-command: npm run ui:ci`.
 
 ## 5. AGENTS.md, CODEOWNERS, `.gitignore`
 

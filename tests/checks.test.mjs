@@ -78,10 +78,10 @@ describe('boundaries in a multi-tool repository (--dir)', () => {
     write(root, 'shared/ui/Panel.tsx', 'import { Shell } from "../../tools/beta/src/template/Shell";');
     const { violations } = checkBoundaries({ root: join(root, 'tools/alpha'), repoRoot: root });
     expect(violations).toEqual([
-      'tools/alpha/src/contract/index.ts:1  contract -> shared  (../../../../shared/theme/tokens)',
-      'tools/alpha/src/template/Flow.tsx:1  template -> outside  (../../../beta/src/template/Shell)',
-      'shared/ui/Card.tsx:1  shared -> template  (../../tools/alpha/src/template/Flow)',
-      'shared/ui/Panel.tsx:1  shared -> outside  (../../tools/beta/src/template/Shell)',
+      'tools/alpha/src/contract/index.ts:1  contract -> shared  (../../../../shared/theme/tokens)  rule: src/contract imports only src/contract',
+      'tools/alpha/src/template/Flow.tsx:1  template -> outside  (../../../beta/src/template/Shell)  rule: a tool imports only its own folder and shared/; never another tool or any other folder of the repository',
+      'shared/ui/Card.tsx:1  shared -> template  (../../tools/alpha/src/template/Flow)  rule: shared/ imports only shared/; it never imports a tool',
+      'shared/ui/Panel.tsx:1  shared -> outside  (../../tools/beta/src/template/Shell)  rule: shared/ imports only shared/; it never imports a tool',
     ]);
   });
 
@@ -91,7 +91,7 @@ describe('boundaries in a multi-tool repository (--dir)', () => {
     write(root, 'shared/ui/Button.tsx', 'import { x } from "../../src/index";');
     const { files, violations } = checkBoundaries({ root });
     expect(files).toBe(1);
-    expect(violations).toEqual(['src/index.ts:1  root -> outside  (../shared/ui/Button)']);
+    expect(violations).toEqual(['src/index.ts:1  root -> outside  (../shared/ui/Button)  rule: a tool imports only its own folder; never another tool or any other folder of the repository']);
   });
 
   it('runs from the CLI with --dir and refuses a folder without a manifest', () => {

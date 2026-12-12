@@ -80,12 +80,34 @@ jobs:
           illustrata-check template-guard
           for tool in tools/alpha tools/beta; do
             illustrata-release validate --dir "$tool"
+            illustrata-check styles --dir "$tool"
             illustrata-check release --dir "$tool"
             if out=$(illustrata-check boundaries --dir "$tool" 2>&1); then echo "boundaries should fail on the fixture"; exit 1; fi
             echo "$out"
             test "$(echo "$out" | grep -c ' -> ')" = 1
             echo "$out" | grep -q "$tool/src/Calculator.tsx:1  root -> outside"
           done
+      - name: Combined layout (fixtures/combined-client, layout ui/<tool>/ + ui/shared/ + contracts/)
+        working-directory: fixtures/combined-client
+        run: |
+          unset GITHUB_SHA GITHUB_ACTIONS
+          test "$(illustrata-check tools --json)" = '["ui/illustration","ui/unscoped"]'
+          test "$(illustrata-check tools --json --products)" = '[]'
+          illustrata-check template-guard
+          # ui/illustration: scoped stylesheet, imports ui/shared/ and contracts/.
+          illustrata-release validate --dir ui/illustration
+          illustrata-check styles --dir ui/illustration
+          illustrata-check release --dir ui/illustration
+          # Only the relative SDK contract import is refused, and the message names the rule.
+          if out=$(illustrata-check boundaries --dir ui/illustration 2>&1); then echo "boundaries should fail on the fixture"; exit 1; fi
+          echo "$out"
+          test "$(echo "$out" | grep -c ' -> ')" = 1
+          echo "$out" | grep -q "ui/illustration/src/Calculator.tsx:1  root -> outside .*rule: a tool imports only its own folder, ui/shared/ and contracts/"
+          # ui/unscoped: Tailwind scans the whole repository, so with layout set
+          # both the styles check and the release build's module-graph check fail.
+          if illustrata-check styles --dir ui/unscoped; then echo "styles should fail on ui/unscoped"; exit 1; fi
+          if out=$(illustrata-check release --dir ui/unscoped 2>&1); then echo "release should fail on ui/unscoped"; exit 1; fi
+          echo "$out" | grep -q "pdf/myga/product.ts  rule: a release reads only ui/unscoped/"
       - name: The template guard refuses the template's clientKey
         run: |
           copy="$RUNNER_TEMP/guard"
