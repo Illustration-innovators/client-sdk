@@ -3,6 +3,57 @@
 Evidence that this SDK reproduces the calculators repository's releases. Rerun
 after any change to `src/runtime` or `lib/build.mjs`.
 
+## 2026-12-14, request contracts (0.7.0)
+
+**Change under test:** `requestContracts` in `illustrata.config`; the new
+runtime module `src/runtime/request-contracts.ts`, compiled in only when a
+tool sets it (`lib/build.mjs` generates the same entry as before when the
+option is absent or false); new exports in `@illustrata/client-sdk/products`
+(`requestContractOf`, `usesEngine`) and the new `@illustrata/client-sdk/calls`.
+No existing runtime file and no existing export's behaviour changed.
+
+**Method 1: installed packages.** `npm pack` of 0.6.0 (`2322274`) and of this
+change, each copied into `node_modules/@illustrata/client-sdk` of a copy of
+the client repository at `origin/main` (its other dependencies as installed
+locally), then built with that package's `buildRelease`, without and with
+the version stamp. This exercises everything a client upgrade changes: the
+builder, the runtime and the helpers the UI imports.
+
+| Sources | Release ID without the stamp (0.6.0 = 0.7.0) | Stamped |
+| --- | --- | --- |
+| `avocet` `ff925c5`, `ui/illustration` (imports `@illustrata/client-sdk/products`) | `19e767cd…b0a2` both | differ only in the version comment |
+| `mutualofomaha-ui` `fc8fa10` | `6bcc287a…b848` both | differ only in the version comment |
+
+A first version of this change made `parseProduct` read `requestContract`;
+method 1 showed that Avocet's bundle grew by 482 bytes. `parseProduct` was
+restored to 0.6.0, and the helpers moved to separate exports, which a UI
+that does not call them does not bundle.
+
+**Method 2: builder and runtime from a checkout.** Both SDK checkouts'
+`buildRelease` on the same sources, with the client's installed helpers.
+The fixtures, including `fixtures/products-client`, which imports
+`parseProducts` and `resolveProductModule` by path, so this does cover the
+products module. 5 of 5 are identical and pinned in
+`tests/request-contracts.test.mjs`. Calculators `d6b9ed3`: 14 of 14 that built
+are identical, stamped builds differ only in the comment. Illustrata demos
+GLWB and Knighthead GLWB did not build with either SDK in this checkout
+(`pdf-lib` not installed), so they are unchecked. The calculators import no
+SDK package, so method 2 covers what an upgrade would change for them.
+
+The build's request-contract check (code that mentions `requestContract`,
+`usesEngine` or `definitionKey` needs `requestContracts: true`) finds
+nothing in these repositories: Avocet and `mutualofomaha-ui` build with no
+new error under method 1, and the calculators (no `illustrata.config`) build
+under method 2.
+
+A build with `requestContracts: true` differs, as intended: it carries the
+contract module. Avocet's tool built that way passed the release smoke test
+with a product carrying `requestContract`.
+
+**Runtime drift.** No runtime file the calculators repository has changed.
+`illustrata-check drift` against its `tooling/widget-runtime` passes and
+notes `request-contracts.ts` as an opt-in module only in the SDK.
+
 ## 2026-12-11, combined-repository support (unreleased, after 0.4.0)
 
 **Change under test:** folder settings (`layout`), the contracts zone, the

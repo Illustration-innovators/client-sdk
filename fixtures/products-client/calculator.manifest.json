@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "runtimeContractVersion": 1,
+  "embedType": "fixture--products-client",
+  "clientKey": "fixture",
+  "calculatorKey": "products-client",
+  "displayName": "Products fixture",
+  "description": "Test fixture: a product-backed client UI that parses its products with the SDK's product helpers.",
+  "integration": {
+    "type": "illustrata-products",
+    "productBinding": "multiple",
+    "productContractKeys": ["fixture-products"],
+    "endpointRoles": ["primary"],
+    "compatibleProductTypes": ["illustration-demo"]
+  },
+  "deliveryModes": ["javascript", "hosted-tool"],
+  "publication": {
+    "independent": true
+  }
+}

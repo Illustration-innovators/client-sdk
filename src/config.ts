@@ -21,6 +21,20 @@ export interface IllustrataConfig {
    * to the repository root and the name of its export.
    */
   buildQuery?: { from: string; export: string };
+  /**
+   * Build the runtime that sends request contracts: a `calculate` call that
+   * declares `{ contract }` (the product's own `requestContract`, for a
+   * product that answers from its PDF product) gets
+   * `?contract=<definitionKey>&contractVersion=<contractVersion>`, and a
+   * declared contract the product does not have is rejected before sending.
+   * A call that declares none is sent exactly as before. Set it when a
+   * product module sends PDF products' requests; the platform refuses such a
+   * call without the contract. Default `false`: `contract` is ignored and the
+   * release is byte-for-byte what earlier SDK versions built (apart from the
+   * version comment). Product-backed tools only. Read from the config the
+   * build loads (a tool's own `illustrata.config.ts` wins over the root's).
+   */
+  requestContracts?: boolean;
   checks?: IllustrataChecksConfig;
   /**
    * Where the repository keeps its tools, shared code and contracts. Only

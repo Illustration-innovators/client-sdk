@@ -11,6 +11,7 @@
     "src/config.ts",
     "src/contract",
     "src/products",
+    "src/calls",
     "src/preview",
     "src/postcss"
   ]

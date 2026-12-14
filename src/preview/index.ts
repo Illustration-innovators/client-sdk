@@ -3,4 +3,4 @@
 // entry point (`@illustrata/client-sdk/preview/bridge`) because it runs in Node.
 export { mountPreview, injectPageCss, type MountPreviewOptions } from "./mount.js";
 export { StagingPreview, PREVIEW_CONTROLS_CSS } from "./StagingPreview.js";
-export { createLiveRuntime, parsePreviewProducts, type PreviewConnection } from "./live-runtime.js";
+export { createLiveRuntime, parsePreviewProducts, type LiveRuntimeOptions, type PreviewConnection } from "./live-runtime.js";

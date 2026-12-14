@@ -1,5 +1,24 @@
 # @illustrata/client-sdk
 
+## 0.7.0
+
+### Minor Changes
+
+- Products that answer from their PDF product, where the platform has it enabled (staging only today, behind a release flag, for staff-only tools with made-up data). Such a product carries `requestContract: { definitionKey, contractVersion }` in the tool's config; a screen module then sends that PDF product's own request and reads its answer. A product without the field behaves exactly as before.
+
+  - `CalculatorProduct.requestContract?`, `CalculatorRequestContract`, and a `contract?: CalculatorRequestContract | null` option on `runtime.calculate`, in `@illustrata/client-sdk/contract`.
+  - `requestContracts: true` in `illustrata.config.ts` builds the runtime that adds `?contract=<definitionKey>&contractVersion=<contractVersion>` to a call that declares `{ contract }` matching the product's own `requestContract`, and rejects a declared contract the product does not have (none, another key or version, or a rates call) before sending, with a `RequestContractError`. A call that declares no contract is sent with the same URL, body and headers as before, whatever the product. Without the option `contract` is ignored and the release is byte-for-byte what 0.6.0 built, apart from the SDK version comment. Product-backed tools only.
+  - `@illustrata/client-sdk/products`: `requestContractOf(product)` and `usesEngine(product)`. `parseProduct` is unchanged.
+  - New entry point `@illustrata/client-sdk/calls`: `readCalculationAnswer`, `readOutputs`, `readPdf` read a Spark answer and a PDF release's answer (version 1 `response_data.outputs`, version 2 `runs.<run>`). `describeCalculationError(error, { signal })` maps what `calculate` throws to a `kind` (by public code first: `not-supported` only for `PRODUCT_NOT_SUPPORTED`, `upstream-rejected` for Spark's refusals passed on, `busy`, `rate-limited`, `not-ready`, `aborted` only when no answer arrived, `contract-mismatch` for a `RequestContractError`, ...), the code, `retryable`, `retryAfterSeconds` (the body's value, then the error's, then `retryAfterDefault`: 5 s for `RATE_LIMITED`, 60 s for another 429, 30 s for a 503) and `fieldErrors`, without reading server text.
+  - The release build refuses a product-backed tool whose bundled code declares request contracts (mentions `requestContract`, `requestContractOf`, `usesEngine` or `definitionKey` outside comments) when its config does not set `requestContracts: true`, so no such release can be built, checked or published; `illustrata-check doctor` reports it as missing. The option on with nothing declaring is a warning. A rates call that declares a contract is rejected however `rates` is written (trimmed, any case).
+  - `illustrata-check drift` reports an opt-in runtime module the other copy lacks (`request-contracts.ts`) as a note, not drift.
+  - Preview: `createLiveRuntime` sends `format: "pdf"` as `both`, like a release (it used to pass `pdf` through and fail on the binary answer). With the new `{ requestContracts: true }` argument (`<StagingPreview requestContracts />`) it treats declared contracts as such a release does; without it, it ignores them. Its errors carry `status`, `code`, `rawBody`, `requestId` and `retryAfterSeconds`. The products panel accepts `requestContract`; the development bridge forwards `Retry-After`.
+  - Docs: `HOST_CONTRACT.md` "Products that answer from their PDF product" (requests, answers, errors, the 409 symptom). Corrected: screens get no input mappings (the UI sends Spark's own input names), in `HOST_CONTRACT.md` and `PORTAL_SETUP.md`.
+
+  Release note: publish 0.7.0 only after the platform side (request contracts on the screen routes, refusing `contract` on any call that would run on Spark) is deployed to staging.
+
+  Upgrading changes no release bytes but the version comment: checked by installing 0.6.0 and 0.7.0 from `npm pack` into two client repositories, and on the fixtures and 14 calculators (`docs/VERIFICATION.md`). The shared AGENTS.md section changes: run `npx illustrata-sdk sync` after upgrading.
+
 ## 0.6.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@illustrata/client-sdk",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Build, preview, check and publish client UI releases for the Illustrata platform.",
   "license": "UNLICENSED",
   "type": "module",
@@ -29,6 +29,10 @@
     "./products": {
       "types": "./dist/products/index.d.ts",
       "import": "./dist/products/index.js"
+    },
+    "./calls": {
+      "types": "./dist/calls/index.d.ts",
+      "import": "./dist/calls/index.js"
     },
     "./preview": {
       "types": "./dist/preview/index.d.ts",
