@@ -158,6 +158,21 @@ outside the tool. Each refused import names the rule it breaks.
   publishing); with `layout` set, so does the release build, which refuses
   any file read from outside the tool, the shared and contracts folders,
   `node_modules` and the SDK runtime.
+- Screens get no input mappings: a product's payload uses Spark's own input
+  names. Only where the platform has it enabled (staging only today), a
+  product whose config carries `requestContract` answers from its PDF
+  product instead: its module sends that PDF product's request and reads its
+  answer, choosing per product with `requestContractOf(product)` on the
+  runtime's product (`@illustrata/client-sdk/products`). Every module and
+  code path that sends a PDF product's request declares it on the call:
+  `runtime.calculate(slug, body, { contract: requestContractOf(product) })`,
+  and the tool sets `requestContracts: true` in `illustrata.config.ts`
+  (the release build refuses code that declares contracts without it). A call
+  that declares no contract is sent without one and refused for such a
+  product (409 `PRODUCT_NOT_SUPPORTED`); never send a PDF product's request
+  undeclared, or to a product without `requestContract`. Read answers and
+  errors with `@illustrata/client-sdk/calls` (`HOST_CONTRACT.md` "Products
+  that answer from their PDF product").
 - `launchContext`, `hostedToolUser` and `workspace` are optional. Treat them as
   absent unless the delivery mode provides them. Using one for a new feature is
   a design decision to make with the platform team.
@@ -183,9 +198,9 @@ outside the tool. Each refused import names the rule it breaks.
 
 ### Placeholder contract
 
-- Until confirmed against the product's input and output mappings, payload
-  keys and output names in code are marked `PLACEHOLDER CONTRACT`. Remove the
-  marker only once confirmed.
+- Until confirmed against the product's Spark service (or its PDF product's
+  request) and its output mappings, payload keys and output names in code are
+  marked `PLACEHOLDER CONTRACT`. Remove the marker only once confirmed.
 - Never invent endpoint roles. Declare a role in the manifest only when the UI
   calls it (`{ endpoint: "<role>" }`) and the portal product has that endpoint;
   `primary` is the main endpoint (`PORTAL_SETUP.md` maps roles to admin fields).

@@ -12,8 +12,10 @@ const SESSION_KEY = "illustrata-preview-staging-key";
  * Derived from the calculators repository (tooling/development/StagingPreview.tsx).
  * Never import this from `src/index.ts` or anything that ships in a release.
  */
-export function StagingPreview({ manifest, createPreviewRuntime, render }: {
+export function StagingPreview({ manifest, createPreviewRuntime, render, requestContracts = false }: {
   manifest: CalculatorManifest;
+  /** The tool's `requestContracts` setting from `illustrata.config.ts`, so the preview treats declared contracts as the release will. */
+  requestContracts?: boolean;
   createPreviewRuntime(getProducts?: () => CalculatorProduct[] | undefined): IllustrataCalculatorRuntime;
   /** Renders the UI with the runtime to use. */
   render(runtime: IllustrataCalculatorRuntime): ReactNode;
@@ -39,10 +41,10 @@ export function StagingPreview({ manifest, createPreviewRuntime, render }: {
   const connectionRef = useRef<PreviewConnection | null>(null);
   connectionRef.current = connected ? { apiKey: key, environment: "staging" } : null;
   const runtime = useMemo(
-    () => createLiveRuntime(manifest, () => connectionRef.current, preview, () => productsRef.current),
+    () => createLiveRuntime(manifest, () => connectionRef.current, preview, () => productsRef.current, fetch, { requestContracts }),
     // Recreate on connection or product changes so the UI clears old results.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [manifest, preview, key, products, connected],
+    [manifest, preview, key, products, connected, requestContracts],
   );
 
   function connect(event: FormEvent<HTMLFormElement>) {

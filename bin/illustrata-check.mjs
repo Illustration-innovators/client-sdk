@@ -14,8 +14,9 @@ import { smokeTestRelease } from '../lib/checks/smoke.mjs';
 import { screenshotRelease, DEFAULT_WIDTHS } from '../lib/checks/screenshots.mjs';
 import { checkSync } from '../lib/checks/sync.mjs';
 import { checkRuntimeDrift } from '../lib/checks/drift.mjs';
+import { requestContractError, requestContractWarnings, toolSourceFiles } from '../lib/checks/contracts.mjs';
 import { doctorChecks, groupResults, onlineChecks } from '../lib/checks/doctor.mjs';
-import { assertToolOutsideLayout, removalMatrix, resolveTools, templateGuard, truthy } from '../lib/checks/tools.mjs';
+import { assertToolOutsideLayout, discoverTools, removalMatrix, resolveTools, templateGuard, truthy } from '../lib/checks/tools.mjs';
 import { buildRelease } from '../lib/build.mjs';
 import { SDK_VERSION } from '../lib/sdk.mjs';
 import { resolveChannel } from '../lib/channel.mjs';
@@ -94,6 +95,33 @@ async function toolContext(root, dir) {
   return { toolDir, checks: loaded.config.checks ?? {}, layout, fromTool };
 }
 
+/**
+ * doctor: per product-backed tool, MISSING when its code declares request
+ * contracts but its config does not set requestContracts (the build refuses
+ * it), a warning for the reverse.
+ */
+async function requestContractChecks(root, layout) {
+  let tools = [];
+  try { tools = discoverTools(root, layout); } catch { return []; /* reported by doctorChecks */ }
+  const results = [];
+  for (const tool of tools) {
+    let manifest;
+    let config;
+    try {
+      manifest = JSON.parse(readFileSync(join(root, tool, 'calculator.manifest.json'), 'utf8'));
+      config = (await loadIllustrataConfig(resolve(root, tool), root)).config;
+    } catch { continue; /* reported by doctorChecks */ }
+    const productBacked = manifest?.integration?.type === 'illustrata-products';
+    const options = { files: toolSourceFiles(root, tool, layout), requestContracts: config.requestContracts === true, productBacked, root };
+    const problem = requestContractError(options);
+    if (problem) results.push({ status: 'missing', message: `${tool}: ${problem}` });
+    const warnings = requestContractWarnings(options);
+    for (const warning of warnings) results.push({ status: 'info', message: `Warning: ${tool}: ${warning}` });
+    if (productBacked && !warnings.length && config.requestContracts === true) results.push({ status: 'ok', message: `${tool}: requestContracts is on and its code declares contracts` });
+  }
+  return results;
+}
+
 runCli(async (argv) => {
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === 'help') { console.log(USAGE); return 0; }
@@ -154,6 +182,8 @@ runCli(async (argv) => {
       const built = await buildRelease({ dir: flags.dir, outDir: temporary, versionStamp: true, verifySources: sourceVerifier({ repoRoot: root, toolDir, layout }), channel });
       directory = built.directory;
       console.log(`Release name: ${built.release.embedType} (${channel ? `channel ${channel}` : 'plain name, main'})`);
+      const loaded = await loadIllustrataConfig(toolDir, root);
+      for (const warning of requestContractWarnings({ files: built.sources, requestContracts: loaded.config.requestContracts === true, productBacked: built.release.calculator?.integration?.type === 'illustrata-products', root })) console.warn(`Warning: ${warning}`);
     }
     try {
       const result = await smokeTestRelease({ directory, products });
@@ -234,6 +264,7 @@ runCli(async (argv) => {
     let configProblem = null;
     try { layout = await loadRepoLayout(root); } catch (error) { configProblem = error instanceof Error ? error.message.split('\n')[0] : String(error); }
     const results = doctorChecks({ root, isTemplate, layout });
+    results.push(...await requestContractChecks(root, layout));
     if (configProblem) results.unshift({ status: 'missing', message: `illustrata.config could not be loaded: ${configProblem}` });
     if (flags.online) {
       const run = (command, args, options = {}) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, ...options });
@@ -265,7 +296,8 @@ runCli(async (argv) => {
   if (command === 'drift') {
     const { positionals } = parseArgs(rest);
     if (!positionals[0]) throw new Error('Name the runtime directory to compare, e.g. ../calculators/tooling/widget-runtime');
-    const { files, differences } = checkRuntimeDrift(positionals[0]);
+    const { files, differences, notes } = checkRuntimeDrift(positionals[0]);
+    for (const note of notes) console.log(`Note: ${note}`);
     if (differences.length) { console.error(`Runtime drift (${differences.length}):\n  ${differences.join('\n  ')}`); return 1; }
     console.log(`No runtime drift: ${files} files match.`);
     return 0;

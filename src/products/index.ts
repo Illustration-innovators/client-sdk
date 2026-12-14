@@ -1,4 +1,4 @@
-import type { CalculatorProduct } from "../contract/index.js";
+import type { CalculatorProduct, CalculatorRequestContract } from "../contract/index.js";
 
 /**
  * Structural variant kinds the Illustrata portal stores on product variants
@@ -157,4 +157,28 @@ export function resolveProductModule<M extends ResolvableModule>(
     ok: false,
     reason: `Variant kinds ${kinds.join(", ")} on ${product.name} match more than one product module (${candidates.map((c) => c.key).join(", ")}). Set a product profile to choose one.`,
   };
+}
+
+/**
+ * The product's request contract, or null when it has none. A product with a
+ * contract answers from its PDF product: a screen module's adapter sends the
+ * PDF product's own request (not Spark's input names) and reads its result.
+ * A malformed value (not an object with non-empty `definitionKey` and
+ * `contractVersion` strings) reads as null.
+ *
+ * Read it from the runtime's product (`runtime.products`), not from
+ * `parseProduct`'s result, which does not carry it. Pass it on every call for
+ * that product: `runtime.calculate(slug, body, { contract: requestContractOf(product) })`.
+ */
+export function requestContractOf(product: object | null | undefined): CalculatorRequestContract | null {
+  const contract = (product as { requestContract?: unknown } | null | undefined)?.requestContract;
+  if (!contract || typeof contract !== "object" || Array.isArray(contract)) return null;
+  const { definitionKey, contractVersion } = contract as Record<string, unknown>;
+  if (typeof definitionKey !== "string" || !definitionKey || typeof contractVersion !== "string" || !contractVersion) return null;
+  return { definitionKey, contractVersion };
+}
+
+/** True when the product answers from its PDF product (`requestContractOf` is not null). */
+export function usesEngine(product: object | null | undefined): boolean {
+  return requestContractOf(product) !== null;
 }

@@ -39,7 +39,7 @@ them.
 | `illustrata-check template-guard` | Fails while a tool keeps the template's placeholder clientKey `example` (setup script not run); a template repository passes `--template` |
 | `illustrata-check doctor [--online]` | Setup preflight: manifests, CI and release workflows per tool, CODEOWNERS, `.gitignore`, `.env.local`. `--online` also checks the SDK version on npm and, through the GitHub CLI, the repository variables, environment and ruleset; with a preview channel also `ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN` and that `staging-candidates` and `staging-preview-screens` deploy only from `main` and the channel branches (`preview/next`; `preview/*` is accepted with a warning). Exits 1 when something is missing |
 | `illustrata-check sync` | The SDK workflow references and AGENTS.md shared section match the installed SDK |
-| `illustrata-check drift <dir>` | The SDK runtime matches another copy of it (the calculators repository's, until it migrates) |
+| `illustrata-check drift <dir>` | The SDK runtime matches another copy of it (the calculators repository's, until it migrates); an opt-in runtime module the other copy lacks (`request-contracts.ts`) is a note, not drift |
 | `illustrata-sdk upgrade <version>` | Installs an exact SDK version and updates the workflow reference and AGENTS.md together |
 | `illustrata-sdk sync` | Rewrites the workflow reference and AGENTS.md shared section to the installed version |
 
@@ -62,7 +62,8 @@ section 12.
 | Import | For |
 | --- | --- |
 | `@illustrata/client-sdk/contract` | `IllustrataCalculatorRuntime`, manifest and workspace types |
-| `@illustrata/client-sdk/products` | Variant kinds, product parsing and module resolution that fails closed |
+| `@illustrata/client-sdk/products` | Variant kinds, product parsing and module resolution that fails closed; `requestContractOf` / `usesEngine` for products that answer from their PDF product |
+| `@illustrata/client-sdk/calls` | Reading what `runtime.calculate` returns (`readCalculationAnswer`, `readOutputs`, `readPdf`: Spark answers and PDF releases of version 1 and 2) and throws (`describeCalculationError`) |
 | `@illustrata/client-sdk/config` | `defineIllustrataConfig` for `illustrata.config.ts` |
 | `@illustrata/client-sdk/postcss` | `shadowPropertyFallback()`, needed for Tailwind v4 inside a Shadow DOM |
 | `@illustrata/client-sdk/preview` | `mountPreview`, `StagingPreview`, `createLiveRuntime` for the local preview page |
@@ -70,6 +71,37 @@ section 12.
 
 The runtime itself (`src/runtime`) is not imported by client code. The builder
 compiles it into every release.
+
+## Products that answer from their PDF product
+
+Only where the platform has this enabled (staging only today, behind a
+release flag, for staff-only tools with made-up data). A product linked to a
+tool may then answer from its connected PDF product instead of from Spark
+directly; its entry in `runtime.products` carries
+`requestContract: { definitionKey, contractVersion }`. Every other product
+behaves as before.
+
+- A product module's adapter branches on `requestContractOf(product)` (the
+  runtime's product): with a contract it sends the PDF product's own request,
+  without one Spark's input names as today.
+- Every call that sends a PDF product's request declares it:
+  `runtime.calculate(slug, body, { contract: requestContractOf(product) })`.
+  With `requestContracts: true` in `illustrata.config.ts` the release adds
+  `?contract=<definitionKey>&contractVersion=<contractVersion>` to exactly
+  those calls, and rejects a declared contract the product does not have
+  before sending. A call that declares none is sent as before. Without the
+  option the release is byte-for-byte what 0.6.0 built (apart from the
+  version comment) and ignores `contract`.
+- `@illustrata/client-sdk/calls` reads either answer and maps errors
+  (including 409 `PRODUCT_NOT_SUPPORTED` and the busy 429/503 answers) to a
+  `kind` and a retry delay.
+- A product-backed tool whose bundled code declares contracts (mentions
+  `requestContract`, `usesEngine` or `definitionKey`) cannot be built
+  without the option; `doctor` reports it. The option on with nothing
+  declaring is a warning.
+
+See [docs/HOST_CONTRACT.md](docs/HOST_CONTRACT.md) "Products that answer from
+their PDF product".
 
 ## Setting up a client repository
 
@@ -107,6 +139,11 @@ never needs the PDF tooling. Every setting defaults to today's behaviour. See
 - **Same release format the platform verifies.** `release.json`, the
   descriptor and the inventory are unchanged from the platform's runtime
   contract version 1.
+- **Opt-in runtime changes.** A runtime addition that changes what a release
+  sends (`requestContracts`) is compiled only into a tool that opts in, and
+  new helper exports are tree-shaken from a UI that does not use them, so
+  upgrading to 0.7.0 alone changes no release bytes but the version comment
+  (checked on installed packages: [docs/VERIFICATION.md](docs/VERIFICATION.md)).
 - **Every release says which SDK built it.** `widget.js` starts with
   `/*! @illustrata/client-sdk <version> */`.
 

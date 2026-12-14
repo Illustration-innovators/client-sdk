@@ -40,10 +40,22 @@ show a configuration error when nothing fits; they never guess.
 
 ## 4. Mappings
 
-Input mappings translate the keys the UI sends into Spark input names. The UI
-repository lists its payload keys per product; the person configuring mappings
-and the UI owner agree on them before the first staging test. Output mappings
-shape the JSON the UI's results read.
+Screens (embeds, iframes, Hosted Tools) get no input mappings: the UI sends
+Spark's own input names, and the platform passes them to Spark unchanged.
+Input mappings apply only to API-key callers. The UI repository lists its
+payload keys per product; the person configuring the product and the UI owner
+agree on them before the first staging test. Output mappings shape the JSON
+the UI's results read.
+
+Only where the platform has it enabled (staging only today, staff-only tools
+with made-up data): a product set up for the Illustrata engine with a
+connected PDF release answers screens from that release instead. Its config
+then carries `requestContract`, the UI sends the PDF product's own request
+and declares the contract on each such call, and neither input nor output
+mappings apply (HOST_CONTRACT.md "Products that answer from their PDF
+product"). Its screen must be built with `requestContracts: true`, and a
+Live screen must use a Live release (a Next screen a Next release); the
+platform refuses a mismatch with 409.
 
 ## 5. Delivery
 
@@ -67,7 +79,8 @@ Admin then imports the approval and deploys.
 - [ ] Client key matches the manifest
 - [ ] Products exist with every declared endpoint role
 - [ ] Every variant has a kind the UI supports
-- [ ] Input mappings cover the UI's payload keys
+- [ ] The UI's payload keys are Spark's input names (or, for a product with a
+      PDF release, the PDF product's request)
 - [ ] A test embed or Hosted Tool links the products and has a theme
 - [ ] The release is registered and selected for that target
 - [ ] Someone has run it end to end and opened the PDF

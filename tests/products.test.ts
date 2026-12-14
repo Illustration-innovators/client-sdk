@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseProduct, resolveProductModule, type ResolvableModule } from "../src/products/index";
+import { parseProduct, requestContractOf, resolveProductModule, usesEngine, type ResolvableModule } from "../src/products/index";
 import type { CalculatorProduct } from "../src/contract/index";
 
 function product(slug: string, kinds: string[], profile?: string): CalculatorProduct {
@@ -44,5 +44,31 @@ describe("resolveProductModule", () => {
     expect(resolveProductModule(parsed(product("x", ["myga"])), [myga, myga2]).ok).toBe(false);
     const chosen = resolveProductModule(parsed(product("x", ["myga"], "myga-2")), [myga, myga2]);
     expect(chosen.ok && chosen.module.key).toBe("myga-2");
+  });
+});
+
+describe("request contracts", () => {
+  const contract = { definitionKey: "example--next--myga", contractVersion: "1" };
+
+  it("reads a product's request contract, and none when absent or malformed", () => {
+    expect(requestContractOf({ ...product("x", ["myga"]), requestContract: contract })).toEqual(contract);
+    expect(usesEngine({ ...product("x", ["myga"]), requestContract: contract })).toBe(true);
+    expect(requestContractOf(product("x", ["myga"]))).toBe(null);
+    expect(usesEngine(product("x", ["myga"]))).toBe(false);
+    for (const bad of [null, "example--myga", [], {}, { definitionKey: "" , contractVersion: "1" }, { definitionKey: "k" }, { definitionKey: "k", contractVersion: 1 }]) {
+      expect(requestContractOf({ requestContract: bad })).toBe(null);
+    }
+    expect(requestContractOf(null)).toBe(null);
+    expect(requestContractOf(undefined)).toBe(null);
+    // Only the two fields are returned.
+    expect(requestContractOf({ requestContract: { ...contract, extra: true } })).toEqual(contract);
+  });
+
+  it("parseProduct is unchanged by a contract: 0.6.0 output, no requestContract, no refusal", () => {
+    const withContract = parsed({ ...product("x", ["myga"]), requestContract: contract });
+    const without = parsed(product("x", ["myga"]));
+    expect(withContract).toEqual(without);
+    expect("requestContract" in withContract).toBe(false);
+    expect(parseProduct({ ...product("x", ["myga"]), requestContract: { definitionKey: "k" } } as CalculatorProduct).ok).toBe(true);
   });
 });

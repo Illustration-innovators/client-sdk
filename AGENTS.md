@@ -1,6 +1,6 @@
 # client-sdk - Agent Operating Instructions
 
-Last updated: 2026-11-11
+Last updated: 2026-12-14
 
 This repository is shared by every Illustrata client UI repository and, later,
 the calculators repository. A change here reaches every client that upgrades.
@@ -16,7 +16,8 @@ Read this file before changing anything.
 | `lib/publish.mjs` | The staging publisher | Security-relevant |
 | `lib/channel.mjs` | Release channel names, the ref rule and the publish guard | Security-relevant; must match the platform's `release-names.ts` |
 | `lib/checks/` | Boundaries, styles (Tailwind and stylesheet scope), sources (the release build's module-graph and config-input check), removal, smoke test, sync, drift | Client CI and the publish workflow depend on them |
-| `src/contract`, `src/products`, `src/preview`, `src/postcss`, `src/config.ts` | Types and helpers client repositories import | Breaking a type is a breaking change |
+| `src/runtime/request-contracts.ts` | Runtime addition compiled only into a tool with `requestContracts: true`: `?contract=` on calls for products with `requestContract` | Changes what those releases send; must leave a product without the field untouched |
+| `src/contract`, `src/products`, `src/calls`, `src/preview`, `src/postcss`, `src/config.ts` | Types and helpers client repositories import | Breaking a type is a breaking change |
 | `.github/workflows/publish-release.yml` | Reusable workflow every client repository calls | Security-relevant |
 | `docs/AGENTS_SHARED.md` | Copied into every client repository's AGENTS.md | Changes what every client's agents are told |
 | `docs/UI_REVIEWS.md` | Optional UI review authoring contract (the starter readiness checklist lives in the `client-ui-template` repository) | Keep platform compatibility and unimplemented client work explicit |
@@ -34,6 +35,22 @@ Read this file before changing anything.
   repository adopts this SDK (`illustrata-check drift`). Change both, or
   neither. Runtime changes are runtime contract changes when they alter what
   the host sends or what a UI receives.
+- **Opt-in runtime additions.** A runtime feature that changes what a release
+  sends goes in its own module, compiled in only when the tool's
+  `illustrata.config` asks for it (as `requestContracts` does in
+  `lib/build.mjs`), and is listed in `OPT_IN_RUNTIME_MODULES`
+  (`lib/checks/drift.mjs`), which the drift check reports as a note while
+  the calculators repository lacks it. Helpers client code imports
+  (`src/products`, `src/calls`) only gain new exports: never change what an
+  existing export does or bundles, so a UI that does not use the new ones
+  bundles the same bytes. An SDK upgrade alone must change no release bytes
+  but the version comment. Verify both ways: the pinned fixture release IDs
+  in `tests/request-contracts.test.mjs` (including `fixtures/products-client`,
+  which imports the products helpers), and real client repositories built
+  with the previous and the new SDK each installed from `npm pack` into the
+  repository's `node_modules` (a build that imports `lib/build.mjs` from a
+  checkout uses the client's installed helpers, not the new ones, and proves
+  only the builder and runtime). Record the result in `docs/VERIFICATION.md`.
 - **Byte identity.** After any change to `src/runtime` or `lib/build.mjs`,
   rebuild every calculator in the calculators repository with this SDK and with
   the calculators builder, and compare release IDs (docs/VERIFICATION.md). A

@@ -81,6 +81,8 @@ export function illustrataDevelopmentBridge(options: BridgeOptions = {}): Plugin
           });
           response.statusCode = upstream.status;
           response.setHeader("content-type", upstream.headers.get("content-type") || "application/json");
+          const retryAfter = upstream.headers.get("retry-after");
+          if (retryAfter) response.setHeader("retry-after", retryAfter);
           response.end(Buffer.from(await upstream.arrayBuffer()));
         } catch (error) {
           response.statusCode = 502;

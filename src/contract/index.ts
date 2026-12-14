@@ -31,11 +31,31 @@ export interface CalculatorManifest {
   requiredCapabilities?: Array<"staff-workspace-v1" | "workspace-v1">;
 }
 
+/**
+ * The request a product takes when it answers from its PDF product (the
+ * Illustrata engine) instead of from Spark directly.
+ */
+export interface CalculatorRequestContract {
+  /** The connected PDF release's name, such as `example--next--myga`. */
+  definitionKey: string;
+  /** The release's `contractVersion`. */
+  contractVersion: string;
+}
+
 export interface CalculatorProduct {
   slug: string;
   name: string;
   allowedStates: string[] | null;
   variants: Array<Record<string, unknown>>;
+  /**
+   * Present when this product answers from its PDF product; a screen module's
+   * adapter then sends the product's own request and reads the product's own
+   * result (`@illustrata/client-sdk/calls`). Absent for every other product,
+   * which takes Spark's input names exactly as before. Only where the platform
+   * has this enabled (staging only today). Every call that sends this
+   * product's request declares it: `{ contract: requestContractOf(product) }`.
+   */
+  requestContract?: CalculatorRequestContract;
 }
 
 /** Optional workspace, supplied only by a Hosted Tool (`workspace-v1`, `staff-workspace-v1`). */
@@ -103,6 +123,11 @@ export interface IllustrataCalculatorRuntime {
   workspace?: CalculatorWorkspace;
   products: CalculatorProduct[];
   launchContext?: Record<string, unknown> | null;
+  /**
+   * Posts `inputs` (the whole body) to the product. `format: "pdf"` is sent as
+   * `both`, so the answer is JSON with `pdf.data`. Read answers and errors
+   * with `@illustrata/client-sdk/calls`.
+   */
   calculate<T>(
     productSlug: string,
     inputs: Record<string, unknown>,
@@ -110,6 +135,17 @@ export interface IllustrataCalculatorRuntime {
       endpoint?: string;
       format?: "json" | "pdf" | "both";
       signal?: AbortSignal;
+      /**
+       * The request contract this call's body is built for: the product's own
+       * `requestContract` (`requestContractOf(product)`), on every call that
+       * sends a PDF product's request. A release built with
+       * `requestContracts: true` then adds `?contract=<definitionKey>&contractVersion=<contractVersion>`;
+       * it rejects the call before sending (`RequestContractError`) when the
+       * product has no such contract, a different one, or the call is a rates
+       * call. Leave it out (or null) for a call with Spark's input names:
+       * nothing is added. A runtime without the option ignores it.
+       */
+      contract?: CalculatorRequestContract | null;
     }
   ): Promise<T>;
   reportError(error: unknown, context?: Record<string, unknown>): void;
