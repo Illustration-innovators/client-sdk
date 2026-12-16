@@ -125,8 +125,9 @@ describe('a Dev build of the fixture', () => {
   // GitHub runs read the commit title with git; the fixture's own repository
   // has HEAD, so use it as the source commit.
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: SDK, encoding: 'utf8' }).trim();
-  // The repeat push is a different commit with the same files.
-  const later = execFileSync('git', ['rev-parse', 'HEAD~1'], { cwd: SDK, encoding: 'utf8' }).trim();
+  // The repeat push is a different commit with the same files. Made here, on no
+  // branch, because CI checks out one commit only (no HEAD~1).
+  const later = execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit-tree', 'HEAD^{tree}', '-m', 'Same files, later commit'], { cwd: SDK, encoding: 'utf8' }).trim();
   let first;
   let again;
   let other;
