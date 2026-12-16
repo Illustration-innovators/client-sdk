@@ -11,7 +11,7 @@ import { loadVerifiedRelease, publishRelease } from '../lib/publish.mjs';
 import { smokeTestRelease } from '../lib/checks/smoke.mjs';
 import {
   applyChannel, assertPublishableFromRef, assertReleaseChannel, channelFromRef, channelReleaseName,
-  KNOWN_RELEASE_CHANNELS, parseChannelName, releaseNameChannel, resolveChannel, sourceNameProblem,
+  KNOWN_RELEASE_CHANNELS, parseChannelName, PREVIEW_RELEASE_CHANNELS, releaseNameChannel, resolveChannel, sourceNameProblem,
 } from '../lib/channel.mjs';
 import { COMMIT, FIXTURE, fakeS3, fixtureProducts, SDK, tempDir } from './support.mjs';
 
@@ -33,32 +33,33 @@ function editManifest(root, edit) {
 }
 
 describe('channel names', () => {
-  it('knows the platform\'s channels: next', () => {
-    expect(KNOWN_RELEASE_CHANNELS).toEqual(['next']);
+  it('knows the platform\'s channels: next, and dev for branches', () => {
+    expect(KNOWN_RELEASE_CHANNELS).toEqual(['next', 'dev']);
     expect(Object.isFrozen(KNOWN_RELEASE_CHANNELS)).toBe(true);
+    expect(PREVIEW_RELEASE_CHANNELS).toEqual(['next']);
+    expect(Object.isFrozen(PREVIEW_RELEASE_CHANNELS)).toBe(true);
   });
 
   it('accepts a known channel and refuses main, unknown and malformed ones, naming the list', () => {
     expect(assertReleaseChannel('next')).toBe('next');
     expect(() => assertReleaseChannel('main')).toThrow(/"main" is not a release channel/);
-    expect(() => assertReleaseChannel('beta')).toThrow(/Unknown release channel "beta". Known channels: next/);
+    expect(() => assertReleaseChannel('beta')).toThrow(/Unknown release channel "beta". Known channels: next, dev/);
     for (const bad of ['Next', '1next', 'ne-xt', 'next--x', '', 'a'.repeat(17), undefined, 7]) {
       expect(() => assertReleaseChannel(bad), String(bad)).toThrow(/Invalid release channel/);
     }
   });
 
-  it('derives the channel from the ref and refuses every other ref', () => {
+  it('derives the channel from the ref: main none, preview/<channel> that channel, any other branch dev; refuses every other ref', () => {
     expect(channelFromRef(MAIN)).toBeNull();
     expect(channelFromRef(NEXT)).toBe('next');
+    for (const branch of ['refs/heads/feature/x', 'refs/heads/mainline', 'refs/heads/next']) expect(channelFromRef(branch), branch).toBe('dev');
     for (const [ref, message] of [
       ['refs/heads/preview/beta', /not a preview channel branch: Unknown release channel "beta"/],
       ['refs/heads/preview/main', /not a preview channel branch: "main" is not a release channel/],
       ['refs/heads/preview/next/x', /not a preview channel branch: Invalid release channel/],
+      ['refs/heads/preview/dev', /not a preview channel branch: Dev builds publish from any branch other than main and preview\/\*\*/],
       ['refs/heads/preview/', /not a preview channel branch/],
-      ['refs/heads/feature/x', /only from refs\/heads\/main or refs\/heads\/preview\/<channel>.*"refs\/heads\/feature\/x"/],
-      ['refs/heads/mainline', /this run is on "refs\/heads\/mainline"/],
-      ['refs/heads/next', /this run is on "refs\/heads\/next"/],
-      ['refs/tags/v1.0.0', /this run is on "refs\/tags\/v1.0.0"/],
+      ['refs/tags/v1.0.0', /publish only from branches.*this run is on "refs\/tags\/v1.0.0"/],
       ['refs/pull/12/merge', /this run is on "refs\/pull\/12\/merge"/],
       ['main', /this run is on "main"/],
       [undefined, /GITHUB_REF is not set/],
@@ -108,7 +109,7 @@ describe('channel names', () => {
     expect(resolveChannel({ channel: 'next' })).toBe('next');
     expect(resolveChannel({ fromRef: true, env: { GITHUB_REF: NEXT } })).toBe('next');
     expect(resolveChannel({ fromRef: true, env: { GITHUB_REF: MAIN } })).toBeNull();
-    expect(() => resolveChannel({ fromRef: true, env: { GITHUB_REF: 'refs/pull/1/merge' } })).toThrow(/only from refs\/heads\/main/);
+    expect(() => resolveChannel({ fromRef: true, env: { GITHUB_REF: 'refs/pull/1/merge' } })).toThrow(/publish only from branches/);
     expect(() => resolveChannel({ fromRef: true, env: {} })).toThrow(/GITHUB_REF is not set/);
     expect(() => resolveChannel({ channel: 'next', fromRef: true, env: { GITHUB_REF: NEXT } })).toThrow(/not both/);
     expect(() => resolveChannel({ channel: 'main' })).toThrow(/"main" is not a release channel/);
@@ -275,7 +276,7 @@ describe('commands', () => {
     const implicit = build([], { GITHUB_REF: NEXT });
     expect(JSON.parse(implicit.stdout)).toMatchObject({ embedType: 'fixture--tailwind-client', channel: null, releaseId: JSON.parse(main.stdout).releaseId });
     for (const [args, env, message] of [
-      [['--channel-from-ref'], { GITHUB_REF: 'refs/pull/4/merge' }, /only from refs\/heads\/main or refs\/heads\/preview\/<channel>/],
+      [['--channel-from-ref'], { GITHUB_REF: 'refs/pull/4/merge' }, /publish only from branches: refs\/heads\/main \(plain names\), refs\/heads\/preview\/<channel>/],
       [['--channel-from-ref'], { GITHUB_REF: 'refs/heads/preview/beta' }, /Unknown release channel "beta"/],
       [['--channel', 'main'], {}, /"main" is not a release channel/],
       [['--channel', 'next', '--channel-from-ref'], { GITHUB_REF: NEXT }, /not both/],
@@ -302,67 +303,92 @@ describe('publish-release.yml', () => {
   const workflow = yaml.load(text);
   const { jobs } = workflow;
 
-  it('takes preview-role-arn, optional, and no input that names an environment, a channel or a release name', () => {
+  it('takes preview-role-arn and dev-role-arn, optional, and no input that names an environment, a channel or a release name', () => {
     const inputs = workflow.on.workflow_call.inputs;
     expect(inputs['preview-role-arn']).toMatchObject({ type: 'string', default: '' });
+    expect(inputs['dev-role-arn']).toMatchObject({ type: 'string', default: '' });
+    expect(inputs['merge-source']).toMatchObject({ type: 'boolean', default: false });
     expect(inputs['role-arn']).toMatchObject({ type: 'string', required: true });
-    expect(Object.keys(inputs).sort()).toEqual(['aws-region', 'bucket', 'ci-command', 'node-version', 'preview-role-arn', 'role-arn', 'smoke-products', 'tool-dir']);
+    expect(Object.keys(inputs).sort()).toEqual(['aws-region', 'bucket', 'ci-command', 'dev-role-arn', 'merge-source', 'node-version', 'preview-role-arn', 'role-arn', 'smoke-products', 'tool-dir']);
     expect(workflow.on.workflow_call.secrets).toBeUndefined();
   });
 
   it('refuses the ref first: every other job waits for the target job, which runs no repository code', () => {
-    expect(Object.keys(jobs)).toEqual(['target', 'verify', 'build', 'publish', 'publish-preview']);
+    expect(Object.keys(jobs)).toEqual(['target', 'verify', 'build', 'publish', 'publish-preview', 'publish-dev']);
     expect(jobs.verify.needs).toBe('target');
-    expect(jobs.build.needs).toBe('verify');
+    expect(jobs.build.needs).toEqual(['target', 'verify']);
     expect(jobs.target.steps.every(step => !step.uses)).toBe(true);
     expect(jobs.target.permissions).toEqual({ contents: 'read' });
   });
 
-  it('builds with the channel of the run\'s ref', () => {
+  it('builds with the channel of the run\'s ref; merge-source adds --merge-source on main only', () => {
     const build = jobs.build.steps.find(step => step.name === 'Build');
-    expect(build.run).toBe('npx --no-install illustrata-release build --dir "$TOOL_DIR" --require-publication --channel-from-ref');
+    expect(build.env).toEqual({ TOOL_DIR: '${{ inputs.tool-dir }}', REF: '${{ github.ref }}', MERGE_SOURCE: '${{ inputs.merge-source }}' });
+    const stubDir = tempDir();
+    writeFileSync(join(stubDir, 'npx'), '#!/bin/sh\necho "npx $*"\n', { mode: 0o755 });
+    const run = (REF, MERGE_SOURCE) => spawnSync('bash', ['-eo', 'pipefail', '-c', build.run], { encoding: 'utf8', env: { PATH: `${stubDir}:${process.env.PATH}`, TOOL_DIR: 'tools/a', REF, MERGE_SOURCE } }).stdout.trim();
+    const plain = 'npx --no-install illustrata-release build --dir tools/a --require-publication --channel-from-ref';
+    // Exactly the 0.7.0 command unless merge-source is on and the run is on main.
+    for (const [ref, merge] of [[MAIN, 'false'], [NEXT, 'false'], [NEXT, 'true'], ['refs/heads/fix-x', 'true'], ['refs/heads/fix-x', 'false']]) expect(run(ref, merge), `${ref} ${merge}`).toBe(plain);
+    expect(run(MAIN, 'true')).toBe(`${plain} --merge-source`);
   });
 
-  it('has two publish jobs with fixed environments and roles, picked by the ref', () => {
+  it('has three publish jobs with fixed environments and roles, picked by the ref', () => {
     expect(jobs.publish).toMatchObject({ needs: 'build', if: "github.ref == 'refs/heads/main'", environment: 'staging-candidates', permissions: { contents: 'read', 'id-token': 'write' } });
     expect(jobs['publish-preview']).toMatchObject({ needs: 'build', if: "startsWith(github.ref, 'refs/heads/preview/')", environment: 'staging-preview-screens', permissions: { contents: 'read', 'id-token': 'write' } });
+    expect(jobs['publish-dev']).toMatchObject({ needs: ['target', 'build'], if: "needs.target.outputs.channel == 'dev' && needs.target.outputs.publish-dev == 'true'", environment: 'staging-dev', permissions: { contents: 'read', 'id-token': 'write' } });
     const role = job => job.steps.find(step => step.uses?.startsWith('aws-actions/configure-aws-credentials@')).with['role-to-assume'];
     expect(role(jobs.publish)).toBe('${{ inputs.role-arn }}');
     expect(role(jobs['publish-preview'])).toBe('${{ inputs.preview-role-arn }}');
+    expect(role(jobs['publish-dev'])).toBe('${{ inputs.dev-role-arn }}');
     // Otherwise the same steps.
-    const withoutRole = job => JSON.stringify(job.steps).replace(/inputs\.(preview-)?role-arn/, 'ROLE');
+    const withoutRole = job => JSON.stringify(job.steps).replace(/inputs\.((preview|dev)-)?role-arn/, 'ROLE');
     expect(withoutRole(jobs['publish-preview'])).toBe(withoutRole(jobs.publish));
-    // Only these two jobs hold credentials.
+    expect(withoutRole(jobs['publish-dev'])).toBe(withoutRole(jobs.publish));
+    // Only these three jobs hold credentials.
     for (const [name, job] of Object.entries(jobs)) {
       if (!name.startsWith('publish')) expect(job.permissions?.['id-token'], name).toBeUndefined();
     }
-    expect(text.match(/role-to-assume:/g)).toHaveLength(2);
+    expect(text.match(/role-to-assume:/g)).toHaveLength(3);
   });
 
   // The target job's script, run with bash for each ref.
   const script = jobs.target.steps[0].run;
-  const target = (REF, ROLE_ARN = 'arn:aws:iam::000000000000:role/illustrata-dev-publisher-acme', PREVIEW_ROLE_ARN = 'arn:aws:iam::000000000000:role/illustrata-dev-screens-publisher-acme-preview') =>
-    spawnSync('bash', ['-eo', 'pipefail', '-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, REF, ROLE_ARN, PREVIEW_ROLE_ARN, KNOWN_CHANNELS: jobs.target.steps[0].env.KNOWN_CHANNELS } });
+  const ROLE = 'arn:aws:iam::000000000000:role/illustrata-dev-publisher-acme';
+  const PREVIEW_ROLE = 'arn:aws:iam::000000000000:role/illustrata-dev-screens-publisher-acme-preview';
+  const DEV_ROLE = 'arn:aws:iam::000000000000:role/illustrata-dev-screens-publisher-acme-dev';
+  const target = (REF, ROLE_ARN = ROLE, PREVIEW_ROLE_ARN = PREVIEW_ROLE, DEV_ROLE_ARN = '', extra = {}) => {
+    const GITHUB_OUTPUT = join(tempDir(), 'output');
+    writeFileSync(GITHUB_OUTPUT, '');
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, REF, ROLE_ARN, PREVIEW_ROLE_ARN, DEV_ROLE_ARN, EVENT: 'push', FORK: 'false', GITHUB_OUTPUT, KNOWN_CHANNELS: jobs.target.steps[0].env.KNOWN_CHANNELS, ...extra } });
+    return { ...result, outputs: Object.fromEntries(readFileSync(GITHUB_OUTPUT, 'utf8').split('\n').filter(Boolean).map(line => line.split('='))) };
+  };
 
-  it('target: its known channels are KNOWN_RELEASE_CHANNELS', () => {
-    expect(String(jobs.target.steps[0].env.KNOWN_CHANNELS).split(/\s+/)).toEqual([...KNOWN_RELEASE_CHANNELS]);
+  it('target: its known channels are the preview channels (PREVIEW_RELEASE_CHANNELS)', () => {
+    expect(String(jobs.target.steps[0].env.KNOWN_CHANNELS).split(/\s+/)).toEqual([...PREVIEW_RELEASE_CHANNELS]);
     expect(script).toContain('[[ "$channel" =~ ^[a-z][a-z0-9]{0,15}$ ]]');
     expect(script).not.toMatch(/grep/);
   });
 
-  it('target: main and preview/<channel> pass with their own role; every other ref and a missing or crossed role is refused', () => {
-    expect(jobs.target.steps[0].env).toEqual({ REF: '${{ github.ref }}', ROLE_ARN: '${{ inputs.role-arn }}', PREVIEW_ROLE_ARN: '${{ inputs.preview-role-arn }}', KNOWN_CHANNELS: 'next' });
+  it('target: main and preview/<channel> pass with their own role; tags, pull request refs and a missing or crossed role are refused', () => {
+    expect(jobs.target.steps[0].env).toEqual({ REF: '${{ github.ref }}', EVENT: '${{ github.event_name }}', FORK: '${{ github.event.repository.fork }}', ROLE_ARN: '${{ inputs.role-arn }}', PREVIEW_ROLE_ARN: '${{ inputs.preview-role-arn }}', DEV_ROLE_ARN: '${{ inputs.dev-role-arn }}', KNOWN_CHANNELS: 'next' });
+    expect(jobs.target.outputs).toEqual({ channel: '${{ steps.target.outputs.channel }}', 'publish-dev': '${{ steps.target.outputs.publish-dev }}' });
     // A main publisher whose own name ends in -preview is not refused.
     expect(target(MAIN, 'arn:aws:iam::000000000000:role/illustrata-dev-publisher-acme-preview', '').status).toBe(0);
     expect(target(MAIN).stdout).toMatch(/plain names from main \(environment staging-candidates\)/);
+    expect(target(MAIN).outputs).toEqual({ channel: '', 'publish-dev': 'false' });
     expect(target(MAIN, undefined, '').status).toBe(0);
+    // A Dev role set does not change main or preview/next.
+    expect(target(MAIN, undefined, undefined, DEV_ROLE).outputs).toEqual({ channel: '', 'publish-dev': 'false' });
     expect(target(NEXT).stdout).toMatch(/channel next names from refs\/heads\/preview\/next \(environment staging-preview-screens\)/);
+    expect(target(NEXT, undefined, undefined, DEV_ROLE).outputs).toEqual({ channel: 'next', 'publish-dev': 'false' });
     for (const [args, message] of [
-      [['refs/heads/feature/x'], /only from main or preview\/<channel>; this run is on refs\/heads\/feature\/x/],
-      [['refs/tags/v1.0.0'], /this run is on refs\/tags\/v1.0.0/],
-      [['refs/pull/9/merge'], /this run is on refs\/pull\/9\/merge/],
+      [['refs/tags/v1.0.0'], /publish only from branches \(main, preview\/<channel> or any other branch for Dev builds\); this run is on refs\/tags\/v1.0.0/],
+      [['refs/tags/v1.0.0', ROLE, PREVIEW_ROLE, DEV_ROLE], /this run is on refs\/tags\/v1.0.0/],
+      [['refs/pull/9/merge', ROLE, PREVIEW_ROLE, DEV_ROLE], /this run is on refs\/pull\/9\/merge/],
       [['refs/heads/preview/main'], /not a preview channel branch: "main" is not a known release channel/],
       [['refs/heads/preview/beta'], /not a preview channel branch: "beta" is not a known release channel \(next\)/],
+      [['refs/heads/preview/dev', ROLE, PREVIEW_ROLE, DEV_ROLE], /"dev" is not a known release channel \(next\)/],
       [['refs/heads/preview/next2'], /"next2" is not a known release channel/],
       [['refs/heads/preview/a'.padEnd(37, 'a')], /lower-case letter, then up to 15/],
       [['refs/heads/preview/next\nx'], /not a preview channel branch/],
@@ -377,6 +403,103 @@ describe('publish-release.yml', () => {
       const result = target(...args);
       expect(result.status, args.join(' ')).toBe(1);
       expect(result.stdout).toMatch(message);
+    }
+  });
+
+  it('target: any other branch is a Dev build; without dev-role-arn it is checked, not published, with a notice', () => {
+    for (const ref of ['refs/heads/fix-rounding', 'refs/heads/feature/Äpfel', 'refs/heads/mainline', 'refs/heads/previews', 'refs/heads/next']) {
+      const off = target(ref);
+      expect(off.status, ref).toBe(0);
+      expect(off.stdout).toContain('::notice::Dev publishing is off: the repository variable ILLUSTRATA_DEV_PUBLISH_ROLE_ARN is not set');
+      expect(off.outputs, ref).toEqual({ channel: 'dev', 'publish-dev': 'false' });
+      const on = target(ref, ROLE, PREVIEW_ROLE, DEV_ROLE);
+      expect(on.status, ref).toBe(0);
+      expect(on.stdout).toMatch(/Publishing a Dev build of this branch \(environment staging-dev\)/);
+      // The branch name is never printed by the shell (the SDK prints it escaped).
+      expect(on.stdout).not.toContain(ref.slice('refs/heads/'.length));
+      expect(on.outputs, ref).toEqual({ channel: 'dev', 'publish-dev': 'true' });
+    }
+    // A repository with no preview channel.
+    expect(target('refs/heads/fix-x', ROLE, '', DEV_ROLE).outputs).toEqual({ channel: 'dev', 'publish-dev': 'true' });
+  });
+
+  it('target: a fork never publishes a Dev build; a crossed Dev role and pull_request_target are refused', () => {
+    const fork = target('refs/heads/fix-x', ROLE, PREVIEW_ROLE, DEV_ROLE, { FORK: 'true' });
+    expect(fork.status).toBe(0);
+    expect(fork.stdout).toContain('::notice::Dev publishing is off in a fork');
+    expect(fork.outputs).toEqual({ channel: 'dev', 'publish-dev': 'false' });
+    for (const [args, message] of [
+      [['refs/heads/fix-x', ROLE, PREVIEW_ROLE, ROLE], /dev-role-arn is the same as role-arn or preview-role-arn/],
+      [['refs/heads/fix-x', ROLE, PREVIEW_ROLE, PREVIEW_ROLE], /dev-role-arn is the same as role-arn or preview-role-arn/],
+      [['refs/heads/fix-x', ROLE, PREVIEW_ROLE, 'arn:aws:iam::000000000000:role/illustrata-dev-screens-publisher-acme'], /does not look like a Dev publish role/],
+    ]) {
+      const result = target(...args);
+      expect(result.status, args.join(' ')).toBe(1);
+      expect(result.stdout).toMatch(message);
+    }
+    for (const ref of [MAIN, NEXT, 'refs/heads/fix-x']) {
+      const result = target(ref, ROLE, PREVIEW_ROLE, DEV_ROLE, { EVENT: 'pull_request_target' });
+      expect(result.status, ref).toBe(1);
+      expect(result.stdout).toMatch(/never publish from a pull_request_target run/);
+    }
+  });
+
+  it('verify and build may be cancelled by a newer push on a Dev branch only; no publish job can be', () => {
+    for (const name of ['verify', 'build']) {
+      expect(jobs[name].concurrency['cancel-in-progress'], name).toBe("${{ needs.target.outputs.channel == 'dev' }}");
+      const group = jobs[name].concurrency.group;
+      // Dev: one group per caller workflow, branch and tool. Elsewhere: this run's own group, so main and preview/next are unchanged.
+      expect(group, name).toBe(`\${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-${name}-{0}-{1}-{2}', github.workflow, github.ref, inputs.tool-dir) || format('illustrata-${name}-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}`);
+    }
+    for (const name of ['target', 'publish', 'publish-preview', 'publish-dev']) expect(jobs[name].concurrency, name).toBeUndefined();
+    expect(workflow.concurrency).toBeUndefined();
+  });
+
+  it('checks the Dev branch rule first in verify, on Dev branches only', () => {
+    const steps = jobs.verify.steps;
+    const dev = steps.find(step => step.name === 'Dev branch');
+    expect(steps.indexOf(dev)).toBe(steps.findIndex(step => step.run === 'npm ci --ignore-scripts') + 1);
+    expect(dev).toEqual({ name: 'Dev branch', if: "needs.target.outputs.channel == 'dev'", env: { TOOL_DIR: '${{ inputs.tool-dir }}' }, run: 'npx --no-install illustrata-release validate --dir "$TOOL_DIR" --channel-from-ref' });
+  });
+});
+
+describe('workflow rules (every workflow in this repository)', () => {
+  const files = readdirSync(join(SDK, '.github/workflows')).filter(name => /\.ya?ml$/.test(name));
+  const loaded = files.map(name => ({ name, text: readFileSync(join(SDK, '.github/workflows', name), 'utf8') })).map(file => ({ ...file, doc: yaml.load(file.text) }));
+
+  it('free text reaches shell only through env: no ${{ }} inside any run:', () => {
+    for (const { name, doc } of loaded) {
+      for (const [jobName, job] of Object.entries(doc.jobs)) {
+        for (const step of job.steps ?? []) if (step.run !== undefined) expect(step.run, `${name} ${jobName} ${step.name ?? ''}`).not.toContain('${{');
+      }
+    }
+  });
+
+  it('every action is pinned to a full commit SHA with a version comment', () => {
+    for (const { name, text } of loaded) {
+      for (const line of text.split('\n')) {
+        const match = /^\s*-?\s*uses:\s*(\S+)(.*)$/.exec(line);
+        if (!match || line.trimStart().startsWith('#')) continue;
+        expect(match[1], `${name}: ${line.trim()}`).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+        expect(match[2], `${name}: ${line.trim()}`).toMatch(/^\s+# v\d+\.\d+\.\d+$/);
+      }
+    }
+  });
+
+  it('id-token: write only on jobs that assume a role (or publish to npm), never at workflow level; no secrets; never pull_request_target', () => {
+    for (const { name, text, doc } of loaded) {
+      expect(doc.permissions?.['id-token'], name).toBeUndefined();
+      expect(doc.on?.workflow_call?.secrets, name).toBeUndefined();
+      expect(text, name).not.toMatch(/pull_request_target:/);
+      expect(text, name).not.toMatch(/secrets\./);
+      for (const [jobName, job] of Object.entries(doc.jobs)) {
+        const assumes = (job.steps ?? []).some(step => step.uses?.startsWith('aws-actions/configure-aws-credentials@'));
+        // npm trusted publishing (npm-publish.yml) is the one other OIDC user.
+        const npmPublish = (job.steps ?? []).some(step => /^npm publish\b/.test(step.run ?? ''));
+        expect(job.permissions?.['id-token'] === 'write', `${name} ${jobName}`).toBe(assumes || npmPublish);
+        // No install scripts on a runner that holds credentials.
+        if (assumes) for (const step of job.steps) if (/\bnpm (ci|install|i)\b/.test(step.run ?? '')) expect(step.run, `${name} ${jobName}`).toMatch(/--ignore-scripts/);
+      }
     }
   });
 });
@@ -409,17 +532,38 @@ describe('documented callers', () => {
   });
   const callers = workflowName => parsed.filter(({ doc }) => doc?.jobs && Object.values(doc.jobs).some(job => typeof job?.uses === 'string' && job.uses.includes(`/client-sdk/.github/workflows/${workflowName}@`)));
 
-  it('every publish caller with triggers runs only on main and preview/** (or main only), plus optional workflow_dispatch', () => {
+  const DEV_BRANCHES = ['**', '!main', '!preview/**', '!dependabot/**', '!renovate/**'];
+
+  it('every publish caller with triggers runs only on main and preview/** (or main only), or on the Dev branches, plus optional workflow_dispatch; never with path filters', () => {
     const publish = callers('publish-release.yml').filter(({ doc }) => doc.on);
-    expect(publish.map(({ file }) => file).sort()).toEqual(['docs/CLIENT_REPO_SETUP.md', 'docs/CLIENT_REPO_SETUP.md', 'publish-release.yml']);
+    expect(publish.map(({ file }) => file).sort()).toEqual(['docs/CLIENT_REPO_SETUP.md', 'docs/CLIENT_REPO_SETUP.md', 'docs/CLIENT_REPO_SETUP.md', 'publish-release.yml']);
     for (const { file, doc } of publish) {
       const { workflow_dispatch: dispatch, ...rest } = doc.on;
       expect(dispatch ?? null, file).toBeNull();
       expect(Object.keys(rest), file).toEqual(['push']);
       expect(Object.keys(rest.push), file).toEqual(['branches']);
-      expect([['main', 'preview/**'], ['main']], file).toContainEqual(rest.push.branches);
+      expect([['main', 'preview/**'], ['main'], DEV_BRANCHES], file).toContainEqual(rest.push.branches);
     }
     expect(publish.some(({ doc }) => doc.on.push.branches.includes('preview/**'))).toBe(true);
+    expect(publish.some(({ doc }) => JSON.stringify(doc.on.push.branches) === JSON.stringify(DEV_BRANCHES))).toBe(true);
+  });
+
+  it('a Dev publish caller passes dev-role-arn from ILLUSTRATA_DEV_PUBLISH_ROLE_ARN and no workflow-level cancel-in-progress; only Dev callers pass it', () => {
+    let dev = 0;
+    for (const { file, doc } of callers('publish-release.yml')) {
+      const onDev = JSON.stringify(doc.on?.push?.branches) === JSON.stringify(DEV_BRANCHES);
+      for (const job of Object.values(doc.jobs)) {
+        if (!job?.uses?.includes('publish-release.yml')) continue;
+        expect(job.with?.['dev-role-arn'] !== undefined, file).toBe(onDev);
+        if (!onDev) continue;
+        dev += 1;
+        expect(job.with['dev-role-arn'], file).toBe('${{ vars.ILLUSTRATA_DEV_PUBLISH_ROLE_ARN }}');
+        expect(job.with['preview-role-arn'], file).toBeUndefined();
+        expect(job.uses, file).toMatch(/@v0\.(8|9)\.\d+$|@v[1-9]/);
+      }
+      if (onDev) expect(doc.concurrency?.['cancel-in-progress'] ?? false, file).toBe(false);
+    }
+    expect(dev).toBeGreaterThanOrEqual(1);
   });
 
   it('every publish caller passes literal text or exactly ${{ vars.NAME }} (never DEFINITION_*), and preview-role-arn from ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN', () => {
