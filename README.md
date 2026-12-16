@@ -81,8 +81,12 @@ control, bidirectional, zero-width or other invisible formatting characters.
 A refused name fails the run with `Branch "<name>" cannot publish a Dev build:
 <reason>. Rename the branch and push again.` Branch names and commit titles
 are shown in the portal: never put client people's names or data in them.
-Until the repository has its Dev role (`ILLUSTRATA_DEV_PUBLISH_ROLE_ARN`),
-a branch push is checked and built but not published, with a notice.
+Branches that get no Dev build: `main`, `preview/…`, `gh-readonly-queue/…`,
+`dependabot/…` and `renovate/…`. A branch cut before the repository's Dev
+workflow was merged into `main` needs `main` merged in first. After checking
+a hotfix on a shared Dev tool, switch the tool back. Until the repository has
+its Dev role (`ILLUSTRATA_DEV_PUBLISH_ROLE_ARN`), a branch push is checked
+and built but not published, with a notice.
 
 ## Channels
 

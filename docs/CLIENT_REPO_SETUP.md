@@ -537,7 +537,7 @@ permissions:
   contents: read
 jobs:
   dev-illustration:
-    if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'
+    if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/preview/')
     uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.8.0
     permissions:
       contents: read
@@ -550,6 +550,15 @@ jobs:
       tool-dir: ui/illustration
       ci-command: npm run ui:ci
 ```
+
+Every job carries that condition after the enable variable, so a manual run
+of this file on `main` or `preview/**` publishes nothing (`illustrata-check
+doctor` fails a Dev caller job without it). Branches that get no Dev build:
+`main`, `preview/…`, `gh-readonly-queue/…` (the merge queue),
+`dependabot/…` and `renovate/…`. A branch cut before this file was merged
+into `main` does not have it: merge `main` into the branch first. After
+checking a hotfix on a shared Dev tool, switch the tool back to the branch
+it was on.
 
 One job per tool, as in the `main` caller, except tools that cannot have a
 Dev build: a tool with a server module (`api.entry`; Dev roles may not write
@@ -567,7 +576,9 @@ names differ only in case (`Fix-x` and `fix-x`) share a group: a push to one
 can cancel the other's checks and build, and their publishes queue behind
 each other. Their Dev builds stay separate (branch names are compared
 exactly everywhere else); avoid such pairs. Until `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` is set, each run checks and
-builds the branch and skips publishing with a notice, so this file can merge
+builds the branch and skips publishing with the notice "This workflow passes
+no dev-role-arn (or passes ILLUSTRATA_DEV_PUBLISH_ROLE_ARN, which is
+empty), so the Dev build was checked but not published.", so this file can merge
 before the Dev role exists. A run on a tag, a pull request ref or a
 `pull_request_target` event never publishes, and a fork's run never
 publishes a Dev build.

@@ -410,7 +410,7 @@ describe('publish-release.yml', () => {
     for (const ref of ['refs/heads/fix-rounding', 'refs/heads/feature/Äpfel', 'refs/heads/mainline', 'refs/heads/previews', 'refs/heads/next']) {
       const off = target(ref);
       expect(off.status, ref).toBe(0);
-      expect(off.stdout).toContain('::notice::Dev publishing is off: the repository variable ILLUSTRATA_DEV_PUBLISH_ROLE_ARN is not set');
+      expect(off.stdout).toContain('::notice::This workflow passes no dev-role-arn (or passes ILLUSTRATA_DEV_PUBLISH_ROLE_ARN, which is empty), so the Dev build was checked but not published.');
       expect(off.outputs, ref).toEqual({ channel: 'dev', 'publish-dev': 'false' });
       const on = target(ref, ROLE, PREVIEW_ROLE, DEV_ROLE);
       expect(on.status, ref).toBe(0);
@@ -560,6 +560,8 @@ describe('documented callers', () => {
         if (!onDev) continue;
         dev += 1;
         expect(job.with['dev-role-arn'], file).toBe('${{ vars.ILLUSTRATA_DEV_PUBLISH_ROLE_ARN }}');
+        // A manual run on main or preview/** publishes nothing.
+        expect(job.if, file).toBe("vars.ILLUSTRATA_PUBLISH_ENABLED == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/preview/')");
         expect(job.with['preview-role-arn'], file).toBeUndefined();
         expect(job.uses, file).toMatch(/@v0\.(8|9)\.\d+$|@v[1-9]/);
       }

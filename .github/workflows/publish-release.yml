@@ -23,7 +23,9 @@
 #         bucket: ${{ vars.ILLUSTRATA_RELEASE_BUCKET }}
 #
 # Dev builds (every other branch) come from a second, separate caller with no
-# path filters, so every push to a branch builds a full set:
+# path filters, so every push to a branch builds a full set. Its job
+# condition also excludes main and preview/**, so a manual run there
+# publishes nothing:
 #
 #   on:
 #     push:
@@ -37,7 +39,7 @@
 #     workflow_dispatch:
 #   jobs:
 #     release:
-#       if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'
+#       if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/preview/')
 #       uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.8.0
 #       permissions:
 #         contents: read
@@ -216,7 +218,7 @@ jobs:
               if [ "$FORK" = "true" ]; then
                 echo "::notice::Dev publishing is off in a fork: the build is checked, not published."
               elif [ -z "$role" ]; then
-                echo "::notice::Dev publishing is off: the repository variable ILLUSTRATA_DEV_PUBLISH_ROLE_ARN is not set, so this branch's build is checked but not published."
+                echo "::notice::This workflow passes no dev-role-arn (or passes ILLUSTRATA_DEV_PUBLISH_ROLE_ARN, which is empty), so the Dev build was checked but not published."
               else
                 if [ "$role" = "$ROLE_ARN" ] || [ "$role" = "$PREVIEW_ROLE_ARN" ]; then
                   echo "::error::dev-role-arn is the same as role-arn or preview-role-arn; Dev builds publish with the repository's separate Dev role."
