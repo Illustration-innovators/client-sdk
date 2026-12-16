@@ -3,6 +3,53 @@
 Evidence that this SDK reproduces the calculators repository's releases. Rerun
 after any change to `src/runtime` or `lib/build.mjs`.
 
+## 2026-12-15, the Dev lane (0.8.0)
+
+**Change under test:** the `dev` channel (`lib/channel.mjs`), the branch
+identity file and Dev `source` (`lib/release.mjs`, `lib/build.mjs`), the Dev
+publish path (`lib/publish.mjs`), the optional `mergedFrom`, and
+`publish-release.yml`. No file in `src/` changed. A plain or `next` build
+takes the same code path as before: no new file, no new `release.json` key
+and the same build summary.
+
+**Method 1: installed packages.** `npm pack` of 0.7.0 (`fdd2355`) and of this
+change, each unpacked into `node_modules/@illustrata/client-sdk` of a copy of
+`avocet` at `origin/main` `ff925c5`, then `ui/illustration` built with that
+package's `buildRelease`:
+
+| Build | 0.7.0 | 0.8.0 |
+| --- | --- | --- |
+| plain, no stamp | `19e767cd…b0a2` | `19e767cd…b0a2` (same as 0.6.0) |
+| `next`, no stamp | `7dde1fb6…d361` | `7dde1fb6…d361` |
+| stamped | smoke test passes | smoke test passes; IDs differ only by the version comment |
+| `dev` (`ledger-columns`) | refused (unknown channel) | `avocet--dev--illustration`, files `assets/build-source.json`, `assets/calculator.json`, `widget.js`; smoke test mounts it |
+
+**Method 2: builder from a checkout.** 0.7.0 (`origin/main`, unpacked) and
+this change built the five fixture tools (`tailwind-client`,
+`multi-tool-client` alpha and beta, `combined-client` `ui/illustration`,
+`products-client`), plain and `next`, with and without the version stamp:
+20 of 20 identical byte for byte (stamped: identical apart from the comment).
+`buildMetadataFromGithub` and `createRelease` gave identical build metadata
+and `release.json` on five commit titles, including a pull request merge,
+control characters, an over-long title and emoji. The unstamped IDs are
+pinned in `tests/dev-lane.test.mjs`.
+
+**Dev builds** (`tests/dev-lane.test.mjs`): two branches with identical
+files get two release IDs; the same branch built twice (another run and
+commit) gets the same ID, and its publish writes nothing and logs `Same as
+build 41: nothing new to publish. In the portal, switch to branch
+ledger-columns.`; every row of the shared branch table; a refused branch
+fails CI with the escaped message; a Dev build publishes only from its own
+branch. Workflow rules (`tests/channels.test.mjs`): the target job's script
+run under bash for main, `preview/next`, Dev branches with and without the
+role, a fork, tags, pull request refs and `pull_request_target`; no
+`${{ }}` inside any `run:`; actions pinned; `id-token: write` only on the
+publishing jobs.
+
+**Not provable here:** registration of a Dev build (needs the platform's
+`dev` support), the environment `staging-dev`, the Dev role, and a real
+run's concurrency cancelling.
+
 ## 2026-12-14, request contracts (0.7.0)
 
 **Change under test:** `requestContracts` in `illustrata.config`; the new

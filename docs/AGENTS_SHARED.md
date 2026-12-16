@@ -223,19 +223,27 @@ outside the tool. Each refused import names the rule it breaks.
 
 ### Channels
 
-- `main` publishes each tool as `<clientKey>--<tool>`. A preview branch
+- `main` publishes each tool as `<clientKey>--<tool>` (Live). Every other
+  branch, where the repository has the Dev workflow, publishes a Dev build,
+  `<clientKey>--dev--<tool>`, which staff switch the client's Dev tool to
+  ("Switch to branch…") in the staging portal. A preview branch
   `preview/<channel>` (normally `preview/next`), where the repository has
-  one, publishes it as `<clientKey>--<channel>--<tool>`: a separate tool in
-  staging that production refuses. The release workflow chooses the name,
-  environment and role from the branch; nothing in this repository does.
+  one, publishes `<clientKey>--<channel>--<tool>`. Production refuses Dev and
+  channel names. The release workflow chooses the name, environment and role
+  from the branch; nothing in this repository does.
+- Dev branch names: 1 to 200 characters, not `main` or `preview/…`, no
+  invisible or bidirectional characters. Branch names and commit titles are
+  shown in the portal: never put client people's names or data in them.
+- Merge into `main` only when the work is approved: `main` is what goes live.
+  Never put a branch name, channel or release name into a workflow input.
 - The manifest always keeps the plain name. Never write a channel into
   `embedType`, and never add a channel or a release name to a workflow.
 - A feature branches from `main`, may merge into `preview/next` for early
   feedback, then reaches `main` by its own pull request. Never merge a preview
   branch into a feature branch or into `main`.
-- Locally, `--channel next` on `illustrata-release build` or
-  `illustrata-check release` builds the channel name; without it every
-  command builds the plain name.
+- Locally, `--channel next` (or `--channel dev --branch <name>`) on
+  `illustrata-release build` or `illustrata-check release` builds the channel
+  name; without it every command builds the plain name.
 
 ### Hosted Tool UI reviews
 
