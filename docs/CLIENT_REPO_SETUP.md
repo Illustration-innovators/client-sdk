@@ -561,7 +561,12 @@ saying so. Do not add `paths:` filters, and do not add a workflow-level
 newer push cancel an older run's verify and build jobs on the same branch and
 tool, never cancels a publish that has started, and queues publishes per
 workflow, branch and tool, so an older build is never published after a
-newer one (a queued publish may be replaced by a newer one). Until `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` is set, each run checks and
+newer one (a queued publish may be replaced by a newer one). GitHub compares
+concurrency group names without regard to letter case, so two branches whose
+names differ only in case (`Fix-x` and `fix-x`) share a group: a push to one
+can cancel the other's checks and build, and their publishes queue behind
+each other. Their Dev builds stay separate (branch names are compared
+exactly everywhere else); avoid such pairs. Until `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` is set, each run checks and
 builds the branch and skips publishing with a notice, so this file can merge
 before the Dev role exists. A run on a tag, a pull request ref or a
 `pull_request_target` event never publishes, and a fork's run never

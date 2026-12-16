@@ -519,6 +519,11 @@ describe('doctor: preview channels', () => {
         expect(messages(results, 'ok')).toEqual(expect.arrayContaining(['Repository variable ILLUSTRATA_DEV_PUBLISH_ROLE_ARN is set', 'Environment staging-dev deploys from *, **/* only']));
       });
 
+      it('a missing staging-dev fails once the Dev role variable is set', () => {
+        const results = onlineChecks({ root: devRepo(), run: run({ 'gh variable list --json name': allVariables, 'gh api repos/acme/acme-ui/environments': devEnvironments(null) }) });
+        expect(messages(results, 'missing')).toEqual([expect.stringMatching(/^Environment staging-dev does not exist, but ILLUSTRATA_DEV_PUBLISH_ROLE_ARN is set, so Dev publish jobs fail/)]);
+      });
+
       it('a missing Dev set-up (no role variable, no environment) is a note, never a failure', () => {
         const results = onlineChecks({ root: devRepo(), run: run({ 'gh api repos/acme/acme-ui/environments': devEnvironments(null) }) });
         expect(messages(results, 'missing')).toEqual([]);

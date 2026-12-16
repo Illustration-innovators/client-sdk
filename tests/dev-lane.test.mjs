@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildRelease } from '../lib/build.mjs';
+import { buildRelease, channelPathProblem } from '../lib/build.mjs';
 import { loadVerifiedRelease, publishRelease } from '../lib/publish.mjs';
 import { smokeTestRelease } from '../lib/checks/smoke.mjs';
 import { buildMetadataFromGithub, createRelease, validateDevSource, verifyExistingRelease } from '../lib/release.mjs';
@@ -300,7 +300,16 @@ describe('identity file and source belong to Dev names only', () => {
     expect(() => applyChannel({ ...manifest, embedType: 'acme--tool', api: { entry: 'src/api.ts' } }, 'next')).not.toThrow(/Dev workflow/);
   });
 
-  it('a build refuses a file path with a channel marker, and a Dev build without its branch', async () => {
+  it('only a Dev build refuses a file path with a channel marker; plain and next builds accept it as 0.7.0 did', () => {
+    for (const path of ['assets/a--dev--b.json', 'assets/x--next--y.js']) {
+      expect(channelPathProblem(['widget.js', path], 'dev'), path).toMatch(/contains a channel marker .* a Dev build may not carry one/);
+      expect(channelPathProblem(['widget.js', path], null), path).toBeNull();
+      expect(channelPathProblem(['widget.js', path], 'next'), path).toBeNull();
+    }
+    expect(channelPathProblem(['widget.js', 'assets/build-source.json', 'assets/calculator.json'], 'dev')).toBeNull();
+  });
+
+  it('a build refuses a Dev build without its branch', async () => {
     await expect(buildRelease({ root: FIXTURE, sourceCommit: COMMIT, env: {}, write: false, logLevel: 'silent', channel: 'dev' })).rejects.toThrow(/needs the branch/);
     await expect(buildRelease({ root: FIXTURE, sourceCommit: COMMIT, env: {}, write: false, logLevel: 'silent', channel: 'next', ref: 'refs/heads/a' })).rejects.toThrow(/ref applies only to a Dev build/);
     await expect(buildRelease({ root: FIXTURE, sourceCommit: COMMIT, env: {}, write: false, logLevel: 'silent', channel: 'dev', ref: 'refs/heads/a‮' })).rejects.toThrow(/cannot publish a Dev build/);
