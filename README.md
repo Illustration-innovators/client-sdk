@@ -29,7 +29,7 @@ them.
 | `illustrata-release build` | Builds `widget.js`, `assets/calculator.json` and `release.json` under `dist/widget-releases/<embedType>/<releaseId>/`; every file the build read must come from the tool, the shared and contracts folders, `node_modules` or the SDK runtime (an error once `layout` is set, else a warning) |
 | `illustrata-release publish` | Uploads one built release to the staging bucket, write-once, `release.json` last (CI only); from `main` only plain names, from `preview/<channel>` only that channel's names, from any other branch only that branch's Dev build |
 | `--channel <name>` (`--branch <name>` with `dev`), `--channel-from-ref` | On `illustrata-release validate`/`build` and `illustrata-check release`/`screenshots`: build the channel name `<clientKey>--<channel>--<tool>`, named or taken from `GITHUB_REF`. Without either, always the plain name (see Channels and the Dev lane) |
-| `illustrata-release build --merge-source` | On a plain build of a merge commit, also record the merged branch's commit (and name, when the merge title gives it) as `mergedFrom` in `release.json`. Information only; the release ID is unchanged |
+| `illustrata-release build --merge-source` | On a plain build of a merge commit, also record the merged branch's commit (and name, when the merge title gives it and it is this repository's own branch, not a fork's) as `mergedFrom` in `release.json`. Information only; the release ID is unchanged |
 | `illustrata-check release` | Builds the release and mounts it in a simulated browser: Shadow DOM, stylesheet, no uncaught errors |
 | `illustrata-check screenshots` | Builds the release and saves a full-page PNG per product at phone and desktop width in Chromium (needs `playwright` as a dev dependency) |
 | `illustrata-check boundaries` | Import rules: the template never imports a product, products never import each other; with `--dir`, tools import only `shared/` and never each other; with `layout.contractsDir`, tools and `shared/` may also import the contracts folder. Each refusal names the rule |
@@ -38,7 +38,7 @@ them.
 | `--dir <tool dir>` | On `illustrata-release validate`/`build` and `illustrata-check boundaries`/`removal`/`release`/`screenshots`/`styles`: run for one tool of a multi-tool repository (`tools/<tool>/`). Without it the tool is the repository root |
 | `illustrata-check tools [--json] [--products]` | Lists the repository's tool directories (`.` for a root tool, else `tools/<tool>`, or `<layout.toolsDir>/<tool>`); `--products` pairs each with its product folders. The CI matrices come from it |
 | `illustrata-check template-guard` | Fails while a tool keeps the template's placeholder clientKey `example` (setup script not run); a template repository passes `--template` |
-| `illustrata-check doctor [--online]` | Setup preflight: manifests, CI and release workflows per tool, CODEOWNERS, `.gitignore`, `.env.local`. `--online` also checks the SDK version on npm and, through the GitHub CLI, the repository variables, environment and ruleset; with a preview channel also `ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN` and that `staging-candidates` and `staging-preview-screens` deploy only from `main` and the channel branches (`preview/next`; `preview/*` is accepted with a warning). Exits 1 when something is missing |
+| `illustrata-check doctor [--online]` | Setup preflight: manifests, CI and release workflows per tool, CODEOWNERS, `.gitignore`, `.env.local`. `--online` also checks the SDK version on npm and, through the GitHub CLI, the repository variables, environment and ruleset; with a preview channel also `ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN` and that `staging-candidates` and `staging-preview-screens` deploy only from `main` and the channel branches (`preview/next`; `preview/*` is accepted with a warning); with Dev builds (a workflow passing `dev-role-arn`) also `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` and that `staging-dev` deploys from the branch patterns `*` and `**/*` only, a missing variable or environment being a note. Exits 1 when something is missing |
 | `illustrata-check sync` | The SDK workflow references and AGENTS.md shared section match the installed SDK |
 | `illustrata-check drift <dir>` | The SDK runtime matches another copy of it (the calculators repository's, until it migrates); an opt-in runtime module the other copy lacks (`request-contracts.ts`) is a note, not drift |
 | `illustrata-sdk upgrade <version>` | Installs an exact SDK version and updates the workflow reference and AGENTS.md together |
@@ -53,15 +53,18 @@ own Dev build to staging, without touching what is live:
    repository's Dev workflow (section 4 of
    [docs/CLIENT_REPO_SETUP.md](docs/CLIENT_REPO_SETUP.md)) runs the checks and
    builds each tool as `<clientKey>--dev--<tool>`, for example
-   `avocet--dev--illustration`. All branches share that one Dev name; the
+   `acme--dev--illustration`. All branches share that one Dev name; the
    build keeps the branch in a small file, `assets/build-source.json`
    (`{"version":1,"ref":"refs/heads/ledger-columns"}`), so each branch has its
    own release ID.
 2. **Build.** When the checks pass the build is published to staging, and the
    run summary says: In the staging portal, open the client's Dev tool, press
    "Switch to branch…" and pick `ledger-columns`. Push again with the same
-   files and nothing new is published ("Same as build 41: nothing new to
-   publish"); push a change and you get a new build of the same branch. A
+   files (for example after undoing a change) and nothing new is published:
+   "Same as build 41: nothing new to publish. In the portal, switch to
+   branch ledger-columns and pick build 41." The branch's newest build in
+   the portal is then not your latest push, so pick the build it names.
+   Push a change and you get a new build of the same branch. A
    newer push cancels an older run's checks and build, never a publish that
    has started.
 3. **Switch.** In the staging portal, open the client's Dev tool, press

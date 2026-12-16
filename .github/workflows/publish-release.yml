@@ -31,6 +31,7 @@
 #         - '**'
 #         - '!main'
 #         - '!preview/**'
+#         - '!gh-readonly-queue/**'
 #         - '!dependabot/**'
 #         - '!renovate/**'
 #     workflow_dispatch:
@@ -72,7 +73,10 @@
 # and preview-role-arn; one without Dev builds leaves out the Dev caller.
 #
 # On a Dev branch a newer push cancels an older run's verify and build jobs;
-# a publish job that has started is never cancelled. Callers must not add
+# a publish job that has started is never cancelled, and Dev publishes queue
+# per workflow, branch and tool, so an older build never lands after a newer
+# one. Leave tools with a server module or a grandfathered name out of the
+# Dev caller: they cannot have Dev builds. Callers must not add
 # workflow-level cancel-in-progress. Refs, commit titles and other free text
 # reach shell steps only through env:, never as ${{ }} inside run:.
 #
@@ -126,7 +130,7 @@ on:
         type: string
         default: npm run ci
       merge-source:
-        description: On a run on main whose commit is a merge, record the merged branch's commit (and its name when the merge title gives it) as mergedFrom in release.json. Information only; the release ID is unchanged.
+        description: On a run on main whose commit is a merge, record the merged branch's commit (and its name when the merge title gives one of this repository's own branches) as mergedFrom in release.json. Information only; the release ID is unchanged.
         type: boolean
         default: false
 
@@ -418,14 +422,19 @@ jobs:
           ILLUSTRATA_RELEASE_BUCKET: ${{ inputs.bucket }}
         run: npx --no-install illustrata-release publish candidate
 
-  # A Dev build, published only when target found dev-role-arn. Never
-  # cancelled by a newer push once started (no concurrency group).
+  # A Dev build, published only when target found dev-role-arn. Queued per
+  # workflow, branch and tool, never cancelled once started, so an older
+  # build never lands after a newer one (a waiting publish may be replaced
+  # by a newer one).
   publish-dev:
     name: Publish Dev build to staging
     needs: [target, build]
     if: needs.target.outputs.channel == 'dev' && needs.target.outputs.publish-dev == 'true'
     runs-on: ubuntu-latest
     environment: staging-dev
+    concurrency:
+      group: illustrata-dev-publish-${{ github.workflow }}-${{ github.ref }}-${{ inputs.tool-dir }}
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write

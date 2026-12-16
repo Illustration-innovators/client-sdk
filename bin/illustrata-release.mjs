@@ -44,7 +44,8 @@ any other branch: dev; tags and pull request refs are refused).
 Known channels: ${KNOWN_RELEASE_CHANNELS.join(', ')}.
 
 --merge-source (plain builds only): when the source commit is a merge, record
-its second parent, and the merged branch when the merge title names it, as
+its second parent, and the merged branch when the merge title names one of
+this repository's own branches (GITHUB_REPOSITORY_OWNER), as
 mergedFrom in release.json. Information only; the release ID is unchanged.`;
 
 runCli(async (argv) => {

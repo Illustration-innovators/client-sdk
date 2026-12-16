@@ -29,7 +29,8 @@ From a merged change to a client's live tool, and who does each step.
   so each branch has its own release ID under the one Dev name.
 - Optional, information only: a `main` build of a merge commit with
   `merge-source: true` records `mergedFrom` (the merged branch's commit, and
-  its ref when the merge title names it). It is not in the inventory.
+  its ref when the merge title names one of the repository's own
+  branches). It is not in the inventory.
 
 ## Channels
 

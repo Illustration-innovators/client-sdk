@@ -451,7 +451,9 @@ describe('publish-release.yml', () => {
       // Dev: one group per caller workflow, branch and tool. Elsewhere: this run's own group, so main and preview/next are unchanged.
       expect(group, name).toBe(`\${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-${name}-{0}-{1}-{2}', github.workflow, github.ref, inputs.tool-dir) || format('illustrata-${name}-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}`);
     }
-    for (const name of ['target', 'publish', 'publish-preview', 'publish-dev']) expect(jobs[name].concurrency, name).toBeUndefined();
+    for (const name of ['target', 'publish', 'publish-preview']) expect(jobs[name].concurrency, name).toBeUndefined();
+    // Dev publishes queue per workflow, branch and tool; never cancelled.
+    expect(jobs['publish-dev'].concurrency).toEqual({ group: 'illustrata-dev-publish-${{ github.workflow }}-${{ github.ref }}-${{ inputs.tool-dir }}', 'cancel-in-progress': false });
     expect(workflow.concurrency).toBeUndefined();
   });
 
@@ -532,7 +534,7 @@ describe('documented callers', () => {
   });
   const callers = workflowName => parsed.filter(({ doc }) => doc?.jobs && Object.values(doc.jobs).some(job => typeof job?.uses === 'string' && job.uses.includes(`/client-sdk/.github/workflows/${workflowName}@`)));
 
-  const DEV_BRANCHES = ['**', '!main', '!preview/**', '!dependabot/**', '!renovate/**'];
+  const DEV_BRANCHES = ['**', '!main', '!preview/**', '!gh-readonly-queue/**', '!dependabot/**', '!renovate/**'];
 
   it('every publish caller with triggers runs only on main and preview/** (or main only), or on the Dev branches, plus optional workflow_dispatch; never with path filters', () => {
     const publish = callers('publish-release.yml').filter(({ doc }) => doc.on);

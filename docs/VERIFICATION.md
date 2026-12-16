@@ -14,7 +14,7 @@ and the same build summary.
 
 **Method 1: installed packages.** `npm pack` of 0.7.0 (`fdd2355`) and of this
 change, each unpacked into `node_modules/@illustrata/client-sdk` of a copy of
-`avocet` at `origin/main` `ff925c5`, then `ui/illustration` built with that
+a client repository (here `acme`) at its `main`, then `ui/illustration` built with that
 package's `buildRelease`:
 
 | Build | 0.7.0 | 0.8.0 |
@@ -22,7 +22,7 @@ package's `buildRelease`:
 | plain, no stamp | `19e767cd…b0a2` | `19e767cd…b0a2` (same as 0.6.0) |
 | `next`, no stamp | `7dde1fb6…d361` | `7dde1fb6…d361` |
 | stamped | smoke test passes | smoke test passes; IDs differ only by the version comment |
-| `dev` (`ledger-columns`) | refused (unknown channel) | `avocet--dev--illustration`, files `assets/build-source.json`, `assets/calculator.json`, `widget.js`; smoke test mounts it |
+| `dev` (`ledger-columns`) | refused (unknown channel) | `acme--dev--illustration`, files `assets/build-source.json`, `assets/calculator.json`, `widget.js`; smoke test mounts it |
 
 **Method 2: builder from a checkout.** 0.7.0 (`origin/main`, unpacked) and
 this change built the five fixture tools (`tailwind-client`,
@@ -38,7 +38,7 @@ pinned in `tests/dev-lane.test.mjs`.
 files get two release IDs; the same branch built twice (another run and
 commit) gets the same ID, and its publish writes nothing and logs `Same as
 build 41: nothing new to publish. In the portal, switch to branch
-ledger-columns.`; every row of the shared branch table; a refused branch
+ledger-columns and pick build 41.`; every row of the shared branch table; a refused branch
 fails CI with the escaped message; a Dev build publishes only from its own
 branch. Workflow rules (`tests/channels.test.mjs`): the target job's script
 run under bash for main, `preview/next`, Dev branches with and without the

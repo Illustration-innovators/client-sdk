@@ -517,8 +517,8 @@ holds PDF products passes `tool-dir: ui/<tool>` and `ci-command: npm run ui:ci`.
 
 Dev builds (section 12, "The Dev lane") come from a second caller, separate
 from the `main` one so that `main` keeps its own triggers and filters. It runs
-on every push to any branch but `main`, `preview/**` and the dependency
-bots', with no path filters, so every push builds every tool and the portal
+on every push to any branch but `main`, `preview/**`, the merge queue's
+(`gh-readonly-queue/**`) and the dependency bots', with no path filters, so every push builds every tool and the portal
 always finds a full set for the branch. Needs SDK 0.8.0 or later.
 
 ```yaml
@@ -529,6 +529,7 @@ on:
       - '**'
       - '!main'
       - '!preview/**'
+      - '!gh-readonly-queue/**'
       - '!dependabot/**'
       - '!renovate/**'
   workflow_dispatch:
@@ -550,18 +551,25 @@ jobs:
       ci-command: npm run ui:ci
 ```
 
-One job per tool, as in the `main` caller. Do not add `paths:` filters, and
-do not add a workflow-level `concurrency` with `cancel-in-progress`: the
-reusable workflow already lets a newer push cancel an older run's verify and
-build jobs on the same branch and tool, and never cancels a publish that has
-started. Until `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` is set, each run checks and
+One job per tool, as in the `main` caller, except tools that cannot have a
+Dev build: a tool with a server module (`api.entry`; Dev roles may not write
+`assets/server/*`) and a grandfathered tool whose name has no
+`<clientKey>--` prefix (a Dev name is `<clientKey>--dev--<tool>`). Leave
+those out of this file: their build fails on every branch with a message
+saying so. Do not add `paths:` filters, and do not add a workflow-level
+`concurrency` with `cancel-in-progress`: the reusable workflow already lets a
+newer push cancel an older run's verify and build jobs on the same branch and
+tool, never cancels a publish that has started, and queues publishes per
+workflow, branch and tool, so an older build is never published after a
+newer one (a queued publish may be replaced by a newer one). Until `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` is set, each run checks and
 builds the branch and skips publishing with a notice, so this file can merge
 before the Dev role exists. A run on a tag, a pull request ref or a
 `pull_request_target` event never publishes, and a fork's run never
 publishes a Dev build.
 
 `merge-source: true` on the `main` caller (not this one) records, on a build
-of a merge commit, the merged branch's commit and name as `mergedFrom` in
+of a merge commit, the merged branch's commit and (for this repository's
+own branches, not a fork's) its name as `mergedFrom` in
 `release.json` (information only, for the portal's "Merged from" note; the
 release ID does not change). It is off by default.
 
@@ -816,9 +824,13 @@ tool ("Illustration (Next)") with its own builds and selections.
   own (the branch in `assets/build-source.json` must be the run's). The run
   summary then says: In the staging portal, open the client's Dev tool,
   press "Switch to branch…" and pick `<branch>`.
-- **Pushing the same files again** publishes nothing and logs `Same as build
-  <N>: nothing new to publish. In the portal, switch to branch <branch>.`
-  The comparison ignores `source`, `build` and `sourceCommit`, as it always
+- **Pushing the same files again** (for example after undoing work)
+  publishes nothing and logs, and writes to the run summary, `Same as build
+  <N>: nothing new to publish. In the portal, switch to branch <branch> and
+  pick build <N>.` (without a known number: `Already published: nothing new
+  to publish. In the portal, switch to branch <branch> and check the commit
+  it shows.`). The branch's newest build is then not its latest push, so
+  pick the named build in the switch. The comparison ignores `source`, `build` and `sourceCommit`, as it always
   ignored the last two; everything else must match.
 - **Refused in a Dev build:** a server module (`assets/server/*`), a
   grandfathered name, and any release file path containing `--dev--` or

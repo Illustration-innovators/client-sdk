@@ -11,7 +11,7 @@ import { smokeTestRelease } from '../lib/checks/smoke.mjs';
 import { buildMetadataFromGithub, createRelease, validateDevSource, verifyExistingRelease } from '../lib/release.mjs';
 import { mergeCommitParts, mergedBranchFromTitle } from '../lib/git.mjs';
 import {
-  assertPublishableFromRef, BUILD_SOURCE_PATH, buildSourceBytes, buildSourceRef, channelFromRef, devRefProblem, devRefRefusal,
+  applyChannel, assertPublishableFromRef, BUILD_SOURCE_PATH, buildSourceBytes, buildSourceRef, channelFromRef, devRefProblem, devRefRefusal,
   escapeRefusedCharacters, releaseTargetFromRef, resolveReleaseTarget, stripRefusedCharacters,
 } from '../lib/channel.mjs';
 import { COMMIT, FIXTURE, fakeS3, fixtureProducts, SDK, tempDir } from './support.mjs';
@@ -96,19 +96,25 @@ describe('the branch identity file', () => {
 describe('Dev build summary (commit title)', () => {
   const env = { GITHUB_ACTIONS: 'true', GITHUB_RUN_NUMBER: '9', GITHUB_RUN_ID: '777' };
   const now = new Date('2026-12-15T10:00:00.000Z');
-  it('strips refused characters and keeps emoji, so a title never fails a Dev build', () => {
-    expect(buildMetadataFromGithub(env, 'Fix 👨‍👩‍👧 page‮ ​now', now, { dev: true }).summary).toBe('Fix 👨👩👧 page now');
-    expect(buildMetadataFromGithub(env, 'Plain 🚀 title', now, { dev: true }).summary).toBe('Plain 🚀 title');
-    // A cut through a surrogate pair leaves no lone surrogate.
-    const cut = buildMetadataFromGithub(env, `${'x'.repeat(199)}🚀🚀`, now, { dev: true }).summary;
-    expect(cut).toBe('x'.repeat(199));
-    expect(buildMetadataFromGithub(env, '​‮', now, { dev: true }).summary).toBe('No commit title');
-    // Merge commits use the pull request title, as before.
-    expect(buildMetadataFromGithub(env, 'Merge pull request #3 from acme/x\n\nNew ⁦ledger', now, { dev: true }).summary).toBe('New ledger');
+  // [case, commit message, summary 0.7.0 wrote (pinned from origin/main
+  // fdd2355), summary of a Dev build]
+  const CASES = [
+    ['emoji', 'Fix 👨‍👩‍👧 page 🚀', 'Fix 👨‍👩‍👧 page 🚀', 'Fix 👨👩👧 page 🚀'],
+    ['bidi and zero-width', 'Fix\u202e the \u2066page\u2069 \u200bnow', 'Fix\u202e the \u2066page\u2069 \u200bnow', 'Fix the page now'],
+    ['over-long, cut through a surrogate pair', `${'x'.repeat(199)}🚀🚀 tail`, `${'x'.repeat(199)}\ud83d`, 'x'.repeat(199)],
+    ['pull request merge', 'Merge pull request #3 from acme/x\n\nNew \u2066ledger 🚀', 'New \u2066ledger 🚀', 'New ledger 🚀'],
+    ['controls and separators', 'Tabs\tand\u0007bells\u2028line', 'Tabs and bells line', 'Tabs and bells line'],
+  ];
+
+  it.each(CASES)('%s: a plain or preview build keeps 0.7.0\'s summary; a Dev build strips refused characters', (_, message, v070, dev) => {
+    expect(buildMetadataFromGithub(env, message, now).summary).toBe(v070);
+    const devSummary = buildMetadataFromGithub(env, message, now, { dev: true }).summary;
+    expect(devSummary).toBe(dev);
+    expect(devSummary).toBe(stripRefusedCharacters(devSummary));
   });
 
-  it('a plain or preview build summary is exactly what 0.7.0 wrote', () => {
-    expect(buildMetadataFromGithub(env, 'Fix ​page', now).summary).toBe('Fix ​page');
+  it('a title of refused characters only still builds', () => {
+    expect(buildMetadataFromGithub(env, '\u200b\u202e', now, { dev: true }).summary).toBe('No commit title');
   });
 });
 
@@ -119,6 +125,8 @@ describe('a Dev build of the fixture', () => {
   // GitHub runs read the commit title with git; the fixture's own repository
   // has HEAD, so use it as the source commit.
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: SDK, encoding: 'utf8' }).trim();
+  // The repeat push is a different commit with the same files.
+  const later = execFileSync('git', ['rev-parse', 'HEAD~1'], { cwd: SDK, encoding: 'utf8' }).trim();
   let first;
   let again;
   let other;
@@ -131,7 +139,7 @@ describe('a Dev build of the fixture', () => {
     outs.other = tempDir();
     first = await buildRelease({ root: FIXTURE, outDir: outs.first, sourceCommit: head, env: github(1001, 41), logLevel: 'silent', channel: 'dev', ref });
     // The same branch again, from a later run (another commit with the same files).
-    again = await buildRelease({ root: FIXTURE, outDir: outs.again, sourceCommit: head, env: github(1002, 42, '2'), logLevel: 'silent', channel: 'dev', ref });
+    again = await buildRelease({ root: FIXTURE, outDir: outs.again, sourceCommit: later, env: github(1002, 42, '2'), logLevel: 'silent', channel: 'dev', ref });
     other = await buildRelease({ root: FIXTURE, outDir: outs.other, sourceCommit: head, env: github(1003, 43), logLevel: 'silent', channel: 'dev', ref: otherRef });
     plain = await buildRelease({ root: FIXTURE, sourceCommit: COMMIT, env: {}, write: false, logLevel: 'silent' });
   });
@@ -153,6 +161,8 @@ describe('a Dev build of the fixture', () => {
 
   it('two branches with identical files give two release IDs; the same branch twice gives the same one', () => {
     expect(other.release.releaseId).not.toBe(first.release.releaseId);
+    expect(again.release.sourceCommit).toBe(later);
+    expect(later).not.toBe(head);
     expect(again.release.releaseId).toBe(first.release.releaseId);
     expect(again.release.integrity).toBe(first.release.integrity);
     expect(other.bytes.equals(first.bytes)).toBe(true);
@@ -202,10 +212,11 @@ describe('a Dev build of the fixture', () => {
     const stored = new Map(s3.objects);
     const repeatLogs = [];
     writeFileSync(summaryFile, '');
-    const repeat = publishRelease({ releasesRoot: outs.again, bucket: BUCKET, expectedCommit: head, ref, aws: s3.aws, log: line => repeatLogs.push(line), env: { GITHUB_STEP_SUMMARY: summaryFile } });
+    const repeat = publishRelease({ releasesRoot: outs.again, bucket: BUCKET, expectedCommit: later, ref, aws: s3.aws, log: line => repeatLogs.push(line), env: { GITHUB_STEP_SUMMARY: summaryFile } });
     expect(repeat).toEqual({ embedType: 'fixture--dev--tailwind-client', releaseId: first.release.releaseId, repeat: true });
-    expect(repeatLogs.at(-1)).toBe('Same as build 41: nothing new to publish. In the portal, switch to branch ledger-columns.');
-    expect(readFileSync(summaryFile, 'utf8')).toMatch(/^Same as build 41: nothing new to publish\. In the staging portal/);
+    expect(repeatLogs.at(-1)).toBe('Same as build 41: nothing new to publish. In the portal, switch to branch ledger-columns and pick build 41.');
+    expect(readFileSync(summaryFile, 'utf8')).toBe('Same as build 41: nothing new to publish. In the portal, switch to branch ledger\\-columns and pick build 41.\n');
+    expect(JSON.parse(s3.objects.get(`${prefix}release.json`).body).sourceCommit).toBe(head);
     // Nothing was overwritten: the first run's release.json (its source and build) stays.
     for (const [key, object] of stored) expect(s3.objects.get(key).body.equals(object.body), key).toBe(true);
     expect(JSON.parse(s3.objects.get(`${prefix}release.json`).body).source.runId).toBe('1001');
@@ -213,10 +224,10 @@ describe('a Dev build of the fixture', () => {
     // A retry of the first run itself is not a repeat.
     const retryLogs = [];
     publishRelease({ releasesRoot: outs.first, bucket: BUCKET, expectedCommit: head, ref, aws: s3.aws, log: line => retryLogs.push(line), env: {} });
-    expect(retryLogs.join('\n')).not.toMatch(/Same as/);
+    expect(retryLogs.join('\n')).not.toMatch(/Same as|Already published/);
   });
 
-  it('a repeat without a known build number leaves "build <N>" out', () => {
+  it('a repeat without a known build number says it is already published', () => {
     const s3 = fakeS3();
     const local = tempDir();
     const localBuild = (out) => buildRelease({ root: FIXTURE, outDir: out, sourceCommit: COMMIT, env: {}, logLevel: 'silent', channel: 'dev', ref });
@@ -226,7 +237,7 @@ describe('a Dev build of the fixture', () => {
       await localBuild(second);
       const logs = [];
       publishRelease({ releasesRoot: second, bucket: BUCKET, expectedCommit: COMMIT, ref, aws: s3.aws, log: line => logs.push(line), env: {} });
-      expect(logs.at(-1)).toBe('Same as: nothing new to publish. In the portal, switch to branch ledger-columns.');
+      expect(logs.at(-1)).toBe('Already published: nothing new to publish. In the portal, switch to branch ledger-columns and check the commit it shows.');
     });
   });
 
@@ -281,6 +292,12 @@ describe('identity file and source belong to Dev names only', () => {
       expect(() => createRelease(manifest, COMMIT, bytes, undefined, identity('refs/heads/a'), { source: bad })).toThrow(/Invalid build source metadata/);
     }
     expect(() => validateDevSource(source, 'refs/heads/a', { runId: '6' })).toThrow(/Invalid build source metadata/);
+  });
+
+  it('a tool with a server module or a grandfathered name says to leave it out of the Dev caller', () => {
+    expect(() => applyChannel({ ...manifest, embedType: 'acme--tool', api: { entry: 'src/api.ts' } }, 'dev')).toThrow(/Leave this tool out of the repository's Dev workflow \(ui-dev.yml\): it cannot have Dev builds/);
+    expect(() => applyChannel({ ...manifest, embedType: 'tool-template' }, 'dev')).toThrow(/grandfathered name.*Leave this tool out of the repository's Dev workflow/);
+    expect(() => applyChannel({ ...manifest, embedType: 'acme--tool', api: { entry: 'src/api.ts' } }, 'next')).not.toThrow(/Dev workflow/);
   });
 
   it('a build refuses a file path with a channel marker, and a Dev build without its branch', async () => {
@@ -366,10 +383,10 @@ describe('main and preview/next are what 0.7.0 built', () => {
 
 describe('merge source (main only, optional)', () => {
   it('reads the merged branch from GitHub and git merge titles', () => {
-    expect(mergedBranchFromTitle('Merge pull request #12 from acme-org/feature/release-channels')).toBe('feature/release-channels');
-    expect(mergedBranchFromTitle("Merge branch 'fix-rounding'")).toBe('fix-rounding');
-    expect(mergedBranchFromTitle("Merge branch 'fix-rounding' into main")).toBe('fix-rounding');
-    expect(mergedBranchFromTitle("Merge remote-tracking branch 'origin/ledger'")).toBe('ledger');
+    expect(mergedBranchFromTitle('Merge pull request #12 from acme-org/feature/release-channels')).toEqual({ owner: 'acme-org', branch: 'feature/release-channels' });
+    expect(mergedBranchFromTitle("Merge branch 'fix-rounding'")).toEqual({ owner: null, branch: 'fix-rounding' });
+    expect(mergedBranchFromTitle("Merge branch 'fix-rounding' into main")).toEqual({ owner: null, branch: 'fix-rounding' });
+    expect(mergedBranchFromTitle("Merge remote-tracking branch 'origin/ledger'")).toEqual({ owner: null, branch: 'ledger' });
     for (const title of ['Add things', 'Merge pull request #12', '', undefined]) expect(mergedBranchFromTitle(title), String(title)).toBeNull();
   });
 
@@ -414,11 +431,15 @@ describe('merge source (main only, optional)', () => {
     const off = await buildRelease({ root, sourceCommit: merge, env: {}, write: false, logLevel: 'silent' });
     expect(off.release.mergedFrom).toBeUndefined();
     const out = tempDir();
-    const on = await buildRelease({ root, outDir: out, sourceCommit: merge, env: {}, logLevel: 'silent', mergeSource: true });
+    const on = await buildRelease({ root, outDir: out, sourceCommit: merge, env: { GITHUB_REPOSITORY_OWNER: 'acme-org' }, logLevel: 'silent', mergeSource: true });
     expect(on.release.mergedFrom).toEqual({ commit: branchCommit, ref: 'refs/heads/feature/ledger-columns' });
     expect(Object.keys(on.release).at(-1)).toBe('mergedFrom');
     expect(on.release.releaseId).toBe(off.release.releaseId);
     expect(on.release.files).toEqual(off.release.files);
+    // A pull request from another owner (a fork), or an unknown owner: the commit only.
+    for (const env of [{ GITHUB_REPOSITORY_OWNER: 'other-org' }, { GITHUB_REPOSITORY_OWNER: 'Acme-Org' }, {}]) {
+      expect((await buildRelease({ root, sourceCommit: merge, env, write: false, logLevel: 'silent', mergeSource: true })).release.mergedFrom, JSON.stringify(env)).toEqual({ commit: branchCommit });
+    }
     // Not a merge: nothing recorded.
     expect((await buildRelease({ root, sourceCommit: squash, env: {}, write: false, logLevel: 'silent', mergeSource: true })).release.mergedFrom).toBeUndefined();
     // The publisher accepts it, and a later push of the same files (no mergedFrom) repeats cleanly.
@@ -442,7 +463,7 @@ describe('merge source (main only, optional)', () => {
 
   it('the CLI passes --merge-source through', () => {
     const out = tempDir();
-    const result = cli('illustrata-release.mjs', root, ['build', '--out', out, '--source-commit', merge, '--merge-source']);
+    const result = cli('illustrata-release.mjs', root, ['build', '--out', out, '--source-commit', merge, '--merge-source'], { GITHUB_REPOSITORY_OWNER: 'acme-org' });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).mergedFrom).toEqual({ commit: branchCommit, ref: 'refs/heads/feature/ledger-columns' });
     expect(existsSync(out)).toBe(true);
