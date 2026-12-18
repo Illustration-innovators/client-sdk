@@ -19,7 +19,7 @@ import { doctorChecks, groupResults, onlineChecks } from '../lib/checks/doctor.m
 import { assertToolOutsideLayout, discoverTools, removalMatrix, resolveTools, templateGuard, truthy } from '../lib/checks/tools.mjs';
 import { buildRelease } from '../lib/build.mjs';
 import { SDK_VERSION } from '../lib/sdk.mjs';
-import { resolveChannel } from '../lib/channel.mjs';
+import { resolveReleaseTarget } from '../lib/channel.mjs';
 
 const USAGE = `illustrata-check ${SDK_VERSION}
 
@@ -29,7 +29,7 @@ Usage:
   illustrata-check release [<release dir>]  Build (unless a dir is given; the build's module graph is
                                             checked) and mount the release in a simulated browser
                                             [--products <file.json>]
-                                            [--channel <name> | --channel-from-ref]
+                                            [--channel <name> [--branch <name>] | --channel-from-ref]
   illustrata-check styles                   Stylesheets of a tool in a subfolder limit Tailwind's sources
                                             (source(none)) and import nothing from outside the tool,
                                             the shared folder and the contracts folder
@@ -37,7 +37,7 @@ Usage:
                                             Build (unless a dir is given) and save a PNG per product
                                             and width in Chromium [--products <file.json>]
                                             [--out <dir>, default screenshots] [--widths 390,1280]
-                                            [--channel <name> | --channel-from-ref]
+                                            [--channel <name> [--branch <name>] | --channel-from-ref]
                                             Needs: npm i -D playwright && npx playwright install chromium
   illustrata-check tools [--json] [--products] [--tools <json array>]
                                             The repository's tool directories ("." for a root tool,
@@ -60,8 +60,9 @@ illustrata.config is used before the root one, and paths under \`checks\`
 resolve from the tool directory. Without --dir the tool is the repository root.
 
 release and screenshots build the plain name unless given --channel <name>
-(<clientKey>--<channel>--<tool>) or --channel-from-ref (the channel of
-GITHUB_REF: none for refs/heads/main, <channel> for refs/heads/preview/<channel>).
+(<clientKey>--<channel>--<tool>; --channel dev also needs --branch <name>) or
+--channel-from-ref (from GITHUB_REF: none for refs/heads/main, <channel> for
+refs/heads/preview/<channel>, dev for any other branch).
 
 The root illustrata.config may move the folders with \`layout\`: toolsDir
 (default: the root, else tools/), sharedDir (default shared) and contractsDir
@@ -169,17 +170,17 @@ runCli(async (argv) => {
   }
 
   if (command === 'release') {
-    const { flags, positionals } = parseArgs(rest, { strings: ['products', 'dir', 'channel'], booleans: ['channel-from-ref'] });
+    const { flags, positionals } = parseArgs(rest, { strings: ['products', 'dir', 'channel', 'branch'], booleans: ['channel-from-ref'] });
     const { toolDir, checks, layout, fromTool } = await toolContext(root, flags.dir);
     const productsFile = flags.products ?? (checks.smoke?.products && fromTool(checks.smoke.products));
     const products = productsFile ? JSON.parse(readFileSync(resolve(productsFile), 'utf8')) : [];
-    if (positionals[0] && (flags.channel !== undefined || flags.channelFromRef)) throw new Error('--channel and --channel-from-ref apply only when the command builds the release; a release directory already has its name');
+    if (positionals[0] && (flags.channel !== undefined || flags.branch !== undefined || flags.channelFromRef)) throw new Error('--channel, --branch and --channel-from-ref apply only when the command builds the release; a release directory already has its name');
     let directory = positionals[0] ? findReleaseDir(resolve(positionals[0])) : null;
     let temporary = null;
     if (!directory) {
-      const channel = resolveChannel({ channel: flags.channel, fromRef: flags.channelFromRef });
+      const { channel, ref } = resolveReleaseTarget({ channel: flags.channel, branch: flags.branch, fromRef: flags.channelFromRef });
       temporary = join(tmpdir(), `illustrata-smoke-${process.pid}`);
-      const built = await buildRelease({ dir: flags.dir, outDir: temporary, versionStamp: true, verifySources: sourceVerifier({ repoRoot: root, toolDir, layout }), channel });
+      const built = await buildRelease({ dir: flags.dir, outDir: temporary, versionStamp: true, verifySources: sourceVerifier({ repoRoot: root, toolDir, layout }), channel, ...(ref ? { ref } : {}) });
       directory = built.directory;
       console.log(`Release name: ${built.release.embedType} (${channel ? `channel ${channel}` : 'plain name, main'})`);
       const loaded = await loadIllustrataConfig(toolDir, root);
@@ -196,7 +197,7 @@ runCli(async (argv) => {
   }
 
   if (command === 'screenshots') {
-    const { flags, positionals } = parseArgs(rest, { strings: ['products', 'out', 'widths', 'dir', 'channel'], booleans: ['channel-from-ref'] });
+    const { flags, positionals } = parseArgs(rest, { strings: ['products', 'out', 'widths', 'dir', 'channel', 'branch'], booleans: ['channel-from-ref'] });
     const { toolDir, checks, layout, fromTool } = await toolContext(root, flags.dir);
     const productsFile = flags.products ?? (checks.smoke?.products && fromTool(checks.smoke.products));
     const products = productsFile ? JSON.parse(readFileSync(resolve(productsFile), 'utf8')) : [];
@@ -204,13 +205,13 @@ runCli(async (argv) => {
       ? flags.widths.split(',').map(value => Number(value.trim()))
       : DEFAULT_WIDTHS;
     if (!widths.length || widths.some(width => !Number.isInteger(width) || width < 280 || width > 2560)) throw new Error('--widths takes comma-separated pixel widths between 280 and 2560');
-    if (positionals[0] && (flags.channel !== undefined || flags.channelFromRef)) throw new Error('--channel and --channel-from-ref apply only when the command builds the release; a release directory already has its name');
+    if (positionals[0] && (flags.channel !== undefined || flags.branch !== undefined || flags.channelFromRef)) throw new Error('--channel, --branch and --channel-from-ref apply only when the command builds the release; a release directory already has its name');
     let directory = positionals[0] ? findReleaseDir(resolve(positionals[0])) : null;
     let temporary = null;
     if (!directory) {
-      const channel = resolveChannel({ channel: flags.channel, fromRef: flags.channelFromRef });
+      const { channel, ref } = resolveReleaseTarget({ channel: flags.channel, branch: flags.branch, fromRef: flags.channelFromRef });
       temporary = join(tmpdir(), `illustrata-screenshots-${process.pid}`);
-      directory = (await buildRelease({ dir: flags.dir, outDir: temporary, versionStamp: true, verifySources: sourceVerifier({ repoRoot: root, toolDir, layout }), channel })).directory;
+      directory = (await buildRelease({ dir: flags.dir, outDir: temporary, versionStamp: true, verifySources: sourceVerifier({ repoRoot: root, toolDir, layout }), channel, ...(ref ? { ref } : {}) })).directory;
     }
     try {
       const result = await screenshotRelease({ directory, outDir: resolve(flags.out ?? 'screenshots'), products, widths });

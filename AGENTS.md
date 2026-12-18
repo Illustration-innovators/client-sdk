@@ -1,6 +1,6 @@
 # client-sdk - Agent Operating Instructions
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 This repository is shared by every Illustrata client UI repository and, later,
 the calculators repository. A change here reaches every client that upgrades.
@@ -27,9 +27,15 @@ Read this file before changing anything.
 - **Release format.** `release.json`, the descriptor key order and normalization,
   the inventory and the release ID must stay byte-compatible with the platform
   registrar (Illustrata monorepo `packages/db/src/calculator-definition.ts`
-  and `packages/db/src/calculator-releases.ts`). Never add a field. A format
-  change is a platform change first, in the registrar, the admin's staging
-  approval import, the backend and the production maintenance image.
+  and `packages/db/src/calculator-releases.ts`). Never add a field the
+  platform does not already define or ignore. A format change is a platform
+  change first, in the registrar, the admin's staging approval import, the
+  backend and the production maintenance image. The two optional fields
+  0.8.0 writes: `source` on Dev builds (the platform's `validateReleaseSource`
+  shape, which needs `dev` support there) and `mergedFrom` on opt-in plain
+  builds (`validateArtifactManifest` keeps only the fields it knows, so the
+  registrar ignores it until the platform reads it; never inside `build` or
+  `source`, whose keys it checks strictly).
 - **Runtime.** The runtime was copied from the calculators repository's
   `tooling/widget-runtime` and must stay equal to it until the calculators
   repository adopts this SDK (`illustrata-check drift`). Change both, or
@@ -68,11 +74,23 @@ Read this file before changing anything.
   workflow input or a repository file: `refs/heads/main` publishes plain
   names (`staging-candidates`, `role-arn`); `refs/heads/preview/<channel>`
   publishes `<clientKey>--<channel>--<tool>` (`staging-preview-screens`,
-  `preview-role-arn`); every other ref is refused. A build without
+  `preview-role-arn`); any other branch publishes the Dev build
+  `<clientKey>--dev--<tool>` (`staging-dev`, `dev-role-arn`; without it the
+  build is checked, not published); tags, pull request refs and
+  `pull_request_target` are refused. A build without
   `--channel`/`--channel-from-ref` must stay byte-identical to a build from
-  before channels. `KNOWN_RELEASE_CHANNELS` follows the platform's list
-  (monorepo `packages/db/src/release-names.ts`): add a channel there first.
-  Channel builds never carry a server module.
+  before channels, and plain and `next` builds byte-identical to 0.7.0's
+  (the pinned IDs in `tests/dev-lane.test.mjs`). `KNOWN_RELEASE_CHANNELS`
+  follows the platform's list (monorepo `packages/db/src/release-names.ts`):
+  add a channel there first. Channel builds never carry a server module.
+- **Dev builds.** The Dev branch rule (`devRefProblem` in `lib/channel.mjs`),
+  its messages and its test table are shared with the platform and the PDF
+  toolkit; change all three together. Only a Dev build carries
+  `assets/build-source.json` (exactly `{"version":1,"ref":"refs/heads/<branch>"}`
+  and a newline) and `source`; repeat-push comparison ignores `source` like
+  `build` and `sourceCommit`. `mergedFrom` (plain builds, opt-in) stays
+  outside the inventory. Branch text in any message or log is escaped
+  (`escapeRefusedCharacters`); in the run summary also Markdown-escaped.
 - **Versions.** Every user-visible change gets a changeset (`npx changeset`).
   Breaking changes are majors, with the required platform change named.
 - **No client code.** Nothing specific to one client belongs here. Client

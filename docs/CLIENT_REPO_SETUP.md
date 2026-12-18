@@ -513,6 +513,82 @@ on what `ci-command` includes. Optional
 inputs: `smoke-products`, `node-version`, `ci-command`. A repository that also
 holds PDF products passes `tool-dir: ui/<tool>` and `ci-command: npm run ui:ci`.
 
+### Dev builds: `.github/workflows/ui-dev.yml`
+
+Dev builds (section 12, "The Dev lane") come from a second caller, separate
+from the `main` one so that `main` keeps its own triggers and filters. It runs
+on every push to any branch but `main`, `preview/**`, the merge queue's
+(`gh-readonly-queue/**`) and the dependency bots', with no path filters, so every push builds every tool and the portal
+always finds a full set for the branch. Needs SDK 0.8.0 or later.
+
+```yaml
+name: UI Dev build
+on:
+  push:
+    branches:
+      - '**'
+      - '!main'
+      - '!preview/**'
+      - '!gh-readonly-queue/**'
+      - '!dependabot/**'
+      - '!renovate/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dev-illustration:
+    if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/preview/')
+    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.8.0
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}
+      dev-role-arn: ${{ vars.ILLUSTRATA_DEV_PUBLISH_ROLE_ARN }}
+      aws-region: ${{ vars.ILLUSTRATA_AWS_REGION }}
+      bucket: ${{ vars.ILLUSTRATA_RELEASE_BUCKET }}
+      tool-dir: ui/illustration
+      ci-command: npm run ui:ci
+```
+
+Every job carries that condition after the enable variable, so a manual run
+of this file on `main` or `preview/**` publishes nothing (`illustrata-check
+doctor` fails a Dev caller job without it). Branches that get no Dev build:
+`main`, `preview/…`, `gh-readonly-queue/…` (the merge queue),
+`dependabot/…` and `renovate/…`. A branch cut before this file was merged
+into `main` does not have it: merge `main` into the branch first. After
+checking a hotfix on a shared Dev tool, switch the tool back to the branch
+it was on.
+
+One job per tool, as in the `main` caller, except tools that cannot have a
+Dev build: a tool with a server module (`api.entry`; Dev roles may not write
+`assets/server/*`) and a grandfathered tool whose name has no
+`<clientKey>--` prefix (a Dev name is `<clientKey>--dev--<tool>`). Leave
+those out of this file: their build fails on every branch with a message
+saying so. Do not add `paths:` filters, and do not add a workflow-level
+`concurrency` with `cancel-in-progress`: the reusable workflow already lets a
+newer push cancel an older run's verify and build jobs on the same branch and
+tool, never cancels a publish that has started, and queues publishes per
+workflow, branch and tool, so an older build is never published after a
+newer one (a queued publish may be replaced by a newer one). GitHub compares
+concurrency group names without regard to letter case, so two branches whose
+names differ only in case (`Fix-x` and `fix-x`) share a group: a push to one
+can cancel the other's checks and build, and their publishes queue behind
+each other. Their Dev builds stay separate (branch names are compared
+exactly everywhere else); avoid such pairs. Until `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` is set, each run checks and
+builds the branch and skips publishing with the notice "This workflow passes
+no dev-role-arn (or passes ILLUSTRATA_DEV_PUBLISH_ROLE_ARN, which is
+empty), so the Dev build was checked but not published.", so this file can merge
+before the Dev role exists. A run on a tag, a pull request ref or a
+`pull_request_target` event never publishes, and a fork's run never
+publishes a Dev build.
+
+`merge-source: true` on the `main` caller (not this one) records, on a build
+of a merge commit, the merged branch's commit and (for this repository's
+own branches, not a fork's) its name as `mergedFrom` in
+`release.json` (information only, for the portal's "Merged from" note; the
+release ID does not change). It is off by default.
+
 ## 5. AGENTS.md, CODEOWNERS, `.gitignore`
 
 - `npx illustrata-sdk sync` adds or refreshes the shared platform section of
@@ -562,6 +638,12 @@ again; set them by hand in a repository that did not come from the template.
   environment, not the branch, so these limits are what keep a preview branch
   from the `main` role and `main` from the preview role. (`doctor --online`
   accepts `preview/*` but reports it.)
+- **Environment** `staging-dev`, only for a repository with Dev builds
+  (section 12): deployment branches limited to branches only, by the
+  patterns `*` and `**/*` (type branch), never tags. `staging-candidates`
+  stays exactly `main`: that limit is what keeps a branch from the `main`
+  role. The Dev publish job runs in `staging-dev`, and the Dev role trusts
+  only that environment.
 - **Repository variables.** The script sets them as repository variables:
   - `ILLUSTRATA_PUBLISH_ENABLED`: created as `false` when absent; an existing
     value is left alone. Set it to `true` once the repository should publish.
@@ -574,6 +656,9 @@ again; set them by hand in a repository that did not come from the template.
     (`illustrata-dev-screens-publisher-<name>-preview`), from Illustrata.
     The template's `scripts/github-setup.sh` does not create it or the
     `staging-preview-screens` environment yet; add both by hand.
+  - `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN`, only with Dev builds: the repository's
+    Dev publish role (`illustrata-dev-screens-publisher-<name>-dev`), from
+    Illustrata. While it is not set, Dev runs build without publishing.
 
   Each value is required unless that repository variable is already set.
   Organization variables with the same names also work for the workflows
@@ -598,7 +683,11 @@ maintainer supplies its ARN with the shared region and bucket for
 by AWS. A publisher entry that lists `channels` (for example `["next"]`) also
 gets a preview role, `illustrata-dev-screens-publisher-<name>-preview`, which
 may write only `widget/releases/<clientKey>--<channel>--*`, write-once, and
-never a server module.
+never a server module. A publisher entry with Dev builds gets a Dev role,
+`illustrata-dev-screens-publisher-<name>-dev`, trusting only the
+`staging-dev` environment, which may write only
+`widget/releases/<clientKey>--dev--*`, write-once, and never a server module;
+the `main` role is denied `--dev--` names.
 
 ## 8. The template guard
 
@@ -677,7 +766,8 @@ tool under its own name, `<clientKey>--<channel>--<tool>` (for example
 preview work never reaches it; staging treats each channel name as a separate
 tool ("Illustration (Next)") with its own builds and selections.
 
-- **Known channels:** `next`. A channel is a lower-case letter then up to 15
+- **Known channels:** `next` (preview branches) and `dev` (every other
+  branch, below). A channel is a lower-case letter then up to 15
   lower-case letters or digits, never `main`, and must be known to the
   platform first; the SDK refuses others with the list.
 - **What changes in a channel build:** `embedType` in `release.json` and
@@ -694,13 +784,14 @@ tool ("Illustration (Next)") with its own builds and selections.
   `build`, `illustrata-check release` and `screenshots`) builds a channel
   locally; `--channel-from-ref` takes it from `GITHUB_REF`
   (`refs/heads/main`: none; `refs/heads/preview/<channel>`: that channel;
-  anything else refused). Commands print the release name they used.
+  any other branch: `dev`, see "The Dev lane" below; tags and pull request
+  refs refused). Commands print the release name they used.
 - **Publishing.** `publish-release.yml` decides from the run's own ref:
   `main` builds plain, publishes in `staging-candidates` with `role-arn`;
   `preview/<channel>` builds with `--channel-from-ref`, publishes in
-  `staging-preview-screens` with `preview-role-arn`; any other ref (another
-  branch, a tag, a pull request ref, a manual run on a feature branch) fails
-  before anything builds. `illustrata-release publish` derives the channel
+  `staging-preview-screens` with `preview-role-arn`; any other branch is a
+  Dev build (below); a tag or a pull request ref fails before anything
+  builds. `illustrata-release publish` derives the channel
   from `GITHUB_REF` again and refuses a release whose name does not match it
   (a plain name from a preview branch, a channel name from `main`).
 - **Setting one up:** the platform lists the channel for the repository's
@@ -714,3 +805,53 @@ tool ("Illustration (Next)") with its own builds and selections.
 - **How work moves:** branch from `main`, merge into `preview/next` for early
   feedback, then open a pull request from the same branch into `main`. Never
   merge a preview branch into a feature branch or into `main`.
+
+### The Dev lane
+
+`dev` is the branch channel: every branch other than `main` and
+`preview/**` publishes `<clientKey>--dev--<tool>`. The Dev lane replaces
+`preview/next` for day-to-day work.
+
+- **One Dev name, one release per branch.** All branches share the Dev name;
+  a Dev build adds one file to the release, `assets/build-source.json`,
+  holding exactly `{"version":1,"ref":"refs/heads/<branch>"}` and a newline.
+  It is in the hashed inventory, so two branches with the same files get two
+  release IDs and the same branch built twice gets the same one. It holds the
+  branch only, never a commit, time or build number. `release.json` also
+  records `source`: `{ "channel": "dev", "ref", "repositoryId", "runId",
+  "runAttempt" }`, the platform's shape.
+- **Branch names.** 1 to 200 characters, not `main`, not starting with
+  `preview/`, and no control, format (bidirectional, zero-width), surrogate,
+  line or paragraph separator characters. A refused branch fails the run
+  first thing in the verify job: `Branch "<name>" cannot publish a Dev build:
+  <reason>. Rename the branch and push again.` (refused characters printed as
+  `\u{hex}`).
+- **Commit titles.** A Dev build's summary drops those same characters
+  (emoji stay), so a title never fails a build. Plain and `next` summaries are
+  as before.
+- **Locally.** `--channel dev --branch <name>` on `illustrata-release
+  validate`/`build` and `illustrata-check release`/`screenshots` builds the
+  Dev name for that branch; `--channel-from-ref` takes both from
+  `GITHUB_REF`. A Dev build mounts exactly like a `next` build: the bundle
+  checks the name the host serves.
+- **Publishing.** The Dev caller (section 4) passes `dev-role-arn`; the
+  workflow runs the publish job in `staging-dev` with that role.
+  `illustrata-release publish` refuses a Dev build from any branch but its
+  own (the branch in `assets/build-source.json` must be the run's). The run
+  summary then says: In the staging portal, open the client's Dev tool,
+  press "Switch to branch…" and pick `<branch>`.
+- **Pushing the same files again** (for example after undoing work)
+  publishes nothing and logs, and writes to the run summary, `Same as build
+  <N>: nothing new to publish. In the portal, switch to branch <branch> and
+  pick build <N>.` (without a known number: `Already published: nothing new
+  to publish. In the portal, switch to branch <branch> and check the commit
+  it shows.`). The branch's newest build is then not its latest push, so
+  pick the named build in the switch. The comparison ignores `source`, `build` and `sourceCommit`, as it always
+  ignored the last two; everything else must match.
+- **Refused in a Dev build:** a server module (`assets/server/*`), a
+  grandfathered name, and any release file path containing `--dev--` or
+  `--next--`.
+- **Setting it up:** the platform gives the repository's publisher a Dev
+  role (section 7); the repository gets the `staging-dev` environment and
+  `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` (section 6) and the Dev caller
+  (section 4).

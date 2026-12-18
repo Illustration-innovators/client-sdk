@@ -266,7 +266,7 @@ describe('pattern helpers', () => {
 
   it('finds the jobs calling a reusable workflow and their tool-dir', () => {
     const text = `jobs:\n${releaseJob('one', './tools/a/')}${releaseJob('root')}  other:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@abc\n`;
-    expect(jobsCalling(text, PUBLISH_WORKFLOW)).toEqual([{ job: 'one', toolDir: 'tools/a', previewRole: false }, { job: 'root', toolDir: '.', previewRole: false }]);
+    expect(jobsCalling(text, PUBLISH_WORKFLOW)).toEqual([{ job: 'one', toolDir: 'tools/a', previewRole: false, devRole: false, condition: "vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'" }, { job: 'root', toolDir: '.', previewRole: false, devRole: false, condition: "vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'" }]);
   });
 });
 
@@ -385,13 +385,54 @@ describe('doctor: preview channels', () => {
     return root;
   };
   const messages = (results, status) => results.filter(result => result.status === status).map(result => result.message);
+  const DEV_CONDITION = "vars.ILLUSTRATA_PUBLISH_ENABLED == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/preview/')";
+  const devJob = (name, toolDir, condition = DEV_CONDITION) => releaseJob(name, toolDir)
+    .replace("    if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'\n", `    if: ${condition}\n`)
+    .replace("      role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}\n", "      role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}\n      dev-role-arn: ${{ vars.ILLUSTRATA_DEV_PUBLISH_ROLE_ARN }}\n");
+  const devFile = jobs => releaseFile(["'**'", "'!main'", "'!preview/**'", "'!gh-readonly-queue/**'", "'!dependabot/**'", "'!renovate/**'"], jobs);
+
+  describe('Dev callers (offline)', () => {
+    const nextAndDev = (devJobs = devJob('dev-alpha', 'tools/alpha') + devJob('dev-beta', 'tools/beta')) => {
+      const root = previewRepo();
+      write(root, '.github/workflows/ui-dev.yml', devFile(devJobs));
+      return root;
+    };
+
+    it('a repository with Next and Dev: the Dev caller is neither a preview file nor the tools\' release job', () => {
+      const results = doctorChecks({ root: nextAndDev() });
+      expect(messages(results, 'missing')).toEqual([]);
+      const all = results.map(result => result.message);
+      expect(all.filter(message => /ui-dev\.yml passes preview-role-arn|ui-dev\.yml runs on preview/.test(message))).toEqual([]);
+      expect(messages(results, 'ok')).toEqual(expect.arrayContaining([
+        'Release job for tools/alpha: .github/workflows/release.yml (release-alpha)',
+        'Release job for tools/beta: .github/workflows/release.yml (release-beta)',
+        '.github/workflows/release.yml publishes preview channels (preview/**, preview-role-arn)',
+        '.github/workflows/ui-dev.yml (dev-alpha) publishes Dev builds of tools/alpha',
+        '.github/workflows/ui-dev.yml (dev-beta) publishes Dev builds of tools/beta',
+      ]));
+    });
+
+    it('fails a Dev caller job that passes dev-role-arn without the main and preview guard, naming the fix', () => {
+      const results = doctorChecks({ root: nextAndDev(devJob('dev-alpha', 'tools/alpha', "vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'") + devJob('dev-beta', 'tools/beta')) });
+      expect(messages(results, 'missing')).toEqual([`.github/workflows/ui-dev.yml (dev-alpha) passes dev-role-arn but its job condition lacks the Dev guard, so a manual run on main or preview/** could publish with the Dev settings. Set: if: ${DEV_CONDITION}`]);
+    });
+
+    it('notes a Dev-branch job without dev-role-arn and a tool with no Dev job', () => {
+      const results = doctorChecks({ root: nextAndDev(devJob('dev-alpha', 'tools/alpha') + releaseJob('dev-beta', 'tools/beta')) });
+      expect(messages(results, 'missing')).toEqual([]);
+      expect(messages(results, 'info')).toEqual(expect.arrayContaining([
+        '.github/workflows/ui-dev.yml (dev-beta) runs on Dev branches but passes no dev-role-arn, so its Dev builds are checked, never published',
+        expect.stringMatching(/^No Dev build for tools\/beta: .*server module or a grandfathered name/),
+      ]));
+    });
+  });
 
   it('reads the preview trigger and preview-role-arn from the release workflows', () => {
     expect(triggersOnPreview(releaseFile(['main', "'preview/**'"], ''))).toBe(true);
     expect(triggersOnPreview(releaseFile(['main', '"preview/**"'], ''))).toBe(true);
     expect(triggersOnPreview(releaseFile(['main', 'preview/**'], ''))).toBe(true);
     expect(triggersOnPreview(releaseFile(['main'], ''))).toBe(false);
-    expect(jobsCalling(`jobs:\n${previewJob('one', 'tools/a')}`, PUBLISH_WORKFLOW)).toEqual([{ job: 'one', toolDir: 'tools/a', previewRole: true }]);
+    expect(jobsCalling(`jobs:\n${previewJob('one', 'tools/a')}`, PUBLISH_WORKFLOW)).toEqual([{ job: 'one', toolDir: 'tools/a', previewRole: true, devRole: false, condition: "vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'" }]);
     expect(previewChannelSetup(previewRepo()).configured).toBe(true);
     expect(previewChannelSetup(multiToolRepo()).configured).toBe(false);
   });
@@ -499,9 +540,50 @@ describe('doctor: preview channels', () => {
       ]) expect(refused(policies), JSON.stringify(policies)).toEqual([expect.stringMatching(/deploys from .*; limit it to the deployment branches preview\/next/)]);
     });
 
+    describe('Dev builds', () => {
+      const devRepo = () => {
+        const root = multiToolRepo();
+        write(root, '.github/workflows/ui-dev.yml', devFile(devJob('dev-alpha', 'tools/alpha') + devJob('dev-beta', 'tools/beta')));
+        return root;
+      };
+      const devEnvironments = devPolicy => JSON.stringify({ environments: [
+        { name: 'staging-candidates', deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } },
+        ...(devPolicy === null ? [] : [{ name: 'staging-dev', deployment_branch_policy: devPolicy }]),
+      ] });
+      const allVariables = JSON.stringify(['ILLUSTRATA_PUBLISH_ENABLED', 'ILLUSTRATA_PUBLISH_ROLE_ARN', 'ILLUSTRATA_DEV_PUBLISH_ROLE_ARN', 'ILLUSTRATA_AWS_REGION', 'ILLUSTRATA_RELEASE_BUCKET'].map(name => ({ name })));
+      const devPolicies = policies => ({ 'gh api repos/acme/acme-ui/environments/staging-dev/deployment-branch-policies': JSON.stringify({ branch_policies: policies }) });
+
+      it('is OK with the Dev role variable and staging-dev on branches * and **/*', () => {
+        const results = onlineChecks({ root: devRepo(), run: run({ 'gh variable list --json name': allVariables, 'gh api repos/acme/acme-ui/environments': devEnvironments({ protected_branches: false, custom_branch_policies: true }), ...devPolicies([branch('*'), branch('**/*')]) }) });
+        expect(messages(results, 'missing')).toEqual([]);
+        expect(messages(results, 'ok')).toEqual(expect.arrayContaining(['Repository variable ILLUSTRATA_DEV_PUBLISH_ROLE_ARN is set', 'Environment staging-dev deploys from *, **/* only']));
+      });
+
+      it('a missing staging-dev fails once the Dev role variable is set', () => {
+        const results = onlineChecks({ root: devRepo(), run: run({ 'gh variable list --json name': allVariables, 'gh api repos/acme/acme-ui/environments': devEnvironments(null) }) });
+        expect(messages(results, 'missing')).toEqual([expect.stringMatching(/^Environment staging-dev does not exist, but ILLUSTRATA_DEV_PUBLISH_ROLE_ARN is set, so Dev publish jobs fail/)]);
+      });
+
+      it('a missing Dev set-up (no role variable, no environment) is a note, never a failure', () => {
+        const results = onlineChecks({ root: devRepo(), run: run({ 'gh api repos/acme/acme-ui/environments': devEnvironments(null) }) });
+        expect(messages(results, 'missing')).toEqual([]);
+        expect(messages(results, 'info')).toEqual(expect.arrayContaining([
+          expect.stringMatching(/^Repository variable ILLUSTRATA_DEV_PUBLISH_ROLE_ARN is not set at repository level, so branch pushes build but publish no Dev build/),
+          expect.stringMatching(/^Environment staging-dev does not exist, so Dev builds cannot publish yet/),
+        ]));
+      });
+
+      it('refuses a staging-dev that lets tags or other patterns deploy', () => {
+        for (const policies of [[branch('*')], [branch('*'), branch('**/*'), { name: 'v*', type: 'tag' }], [branch('**')]]) {
+          const results = onlineChecks({ root: devRepo(), run: run({ 'gh variable list --json name': allVariables, 'gh api repos/acme/acme-ui/environments': devEnvironments({ protected_branches: false, custom_branch_policies: true }), ...devPolicies(policies) }) });
+          expect(messages(results, 'missing'), JSON.stringify(policies)).toEqual([expect.stringMatching(/^Environment staging-dev deploys from .*; limit it to the deployment branches \* and \*\*\/\* \(branches, no tags\)/)]);
+        }
+      });
+    });
+
     it('adds nothing for a repository without a preview channel', () => {
       const results = onlineChecks({ root: multiToolRepo(), run: run({ 'gh api repos/acme/acme-ui/environments': JSON.stringify({ environments: [{ name: 'staging-candidates' }] }) }) });
-      expect(results.filter(result => /PREVIEW|preview|deploys from/.test(result.message))).toEqual([]);
+      expect(results.filter(result => /PREVIEW|preview|deploys from|DEV_PUBLISH|staging-dev/.test(result.message))).toEqual([]);
     });
   });
 });

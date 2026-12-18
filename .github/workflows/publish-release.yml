@@ -12,13 +12,41 @@
 #   jobs:
 #     release:
 #       if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true'
-#       uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.6.0
+#       uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.8.0
 #       permissions:
 #         contents: read
 #         id-token: write
 #       with:
 #         role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}
 #         preview-role-arn: ${{ vars.ILLUSTRATA_PREVIEW_PUBLISH_ROLE_ARN }}
+#         aws-region: ${{ vars.ILLUSTRATA_AWS_REGION }}
+#         bucket: ${{ vars.ILLUSTRATA_RELEASE_BUCKET }}
+#
+# Dev builds (every other branch) come from a second, separate caller with no
+# path filters, so every push to a branch builds a full set. Its job
+# condition also excludes main and preview/**, so a manual run there
+# publishes nothing:
+#
+#   on:
+#     push:
+#       branches:
+#         - '**'
+#         - '!main'
+#         - '!preview/**'
+#         - '!gh-readonly-queue/**'
+#         - '!dependabot/**'
+#         - '!renovate/**'
+#     workflow_dispatch:
+#   jobs:
+#     release:
+#       if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/preview/')
+#       uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.8.0
+#       permissions:
+#         contents: read
+#         id-token: write
+#       with:
+#         role-arn: ${{ vars.ILLUSTRATA_PUBLISH_ROLE_ARN }}
+#         dev-role-arn: ${{ vars.ILLUSTRATA_DEV_PUBLISH_ROLE_ARN }}
 #         aws-region: ${{ vars.ILLUSTRATA_AWS_REGION }}
 #         bucket: ${{ vars.ILLUSTRATA_RELEASE_BUCKET }}
 #
@@ -30,13 +58,29 @@
 #   refs/heads/preview/<channel>  channel name <clientKey>--<channel>--<tool>,
 #                                 environment staging-preview-screens, role
 #                                 from preview-role-arn; no server module
-#   anything else (another branch, a tag, a pull request ref): refused
+#   refs/heads/<any other branch> Dev build <clientKey>--dev--<tool> holding
+#                                 assets/build-source.json (the branch),
+#                                 environment staging-dev, role from
+#                                 dev-role-arn; no server module. Without
+#                                 dev-role-arn the build is checked, not
+#                                 published (a notice says so)
+#   anything else (a tag, a pull request ref): refused
+#   a pull_request_target run: refused on every ref
 #
 # The environments' deployment-branch rules (staging-candidates: main;
-# staging-preview-screens: preview/next, one entry per channel) and each
-# role's trust in its own environment are the boundary; the checks here and in
-# the publisher only stop a mistake earlier. A repository without a preview channel leaves out the
-# preview branch trigger and preview-role-arn.
+# staging-preview-screens: preview/next, one entry per channel; staging-dev:
+# branches only) and each role's trust in its own environment are the
+# boundary; the checks here and in the publisher only stop a mistake earlier.
+# A repository without a preview channel leaves out the preview branch trigger
+# and preview-role-arn; one without Dev builds leaves out the Dev caller.
+#
+# On a Dev branch a newer push cancels an older run's verify and build jobs;
+# a publish job that has started is never cancelled, and Dev publishes queue
+# per workflow, branch and tool, so an older build never lands after a newer
+# one. Leave tools with a server module or a grandfathered name out of the
+# Dev caller: they cannot have Dev builds. Callers must not add
+# workflow-level cancel-in-progress. Refs, commit titles and other free text
+# reach shell steps only through env:, never as ${{ }} inside run:.
 #
 # A repository with several tools (tools/<tool>/) calls this once per tool,
 # each job with its own `tool-dir: tools/<tool>`. Every call builds, verifies
@@ -61,6 +105,10 @@ on:
         description: This repository's Illustrata preview publish role, used only by a run on preview/<channel>. Empty when the repository has no preview channel.
         type: string
         default: ""
+      dev-role-arn:
+        description: This repository's Illustrata Dev publish role, used only by a run on a branch other than main and preview/**. Empty (the variable not set yet) checks Dev builds without publishing them.
+        type: string
+        default: ""
       aws-region:
         type: string
         required: true
@@ -83,30 +131,48 @@ on:
         description: The repository's own checks, run in the verify job. A repository that also holds PDF products runs only the UI's, for example npm run ui:ci.
         type: string
         default: npm run ci
+      merge-source:
+        description: On a run on main whose commit is a merge, record the merged branch's commit (and its name when the merge title gives one of this repository's own branches) as mergedFrom in release.json. Information only; the release ID is unchanged.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  # Refuses any ref but main and preview/<known channel> before anything else
-  # runs. No repository code runs here. The role checks catch a mistyped
-  # variable; they are not a boundary (the environments' branch rules and each
-  # role's trust in its own environment are).
+  # Refuses any ref but main, preview/<known channel> and other branches (Dev)
+  # before anything else runs. No repository code runs here. The role checks
+  # catch a mistyped variable; they are not a boundary (the environments'
+  # branch rules and each role's trust in its own environment are). The Dev
+  # branch rule itself (length, characters) is the SDK's, checked first thing
+  # in the verify job.
   target:
     name: Release target
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      channel: ${{ steps.target.outputs.channel }}
+      publish-dev: ${{ steps.target.outputs.publish-dev }}
     steps:
       - name: Channel from the branch
+        id: target
         env:
           REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+          FORK: ${{ github.event.repository.fork }}
           ROLE_ARN: ${{ inputs.role-arn }}
           PREVIEW_ROLE_ARN: ${{ inputs.preview-role-arn }}
-          # The channels the platform registers; equal to KNOWN_RELEASE_CHANNELS
-          # in lib/channel.mjs (a test checks it).
+          DEV_ROLE_ARN: ${{ inputs.dev-role-arn }}
+          # The channels a preview/<channel> branch publishes; equal to
+          # PREVIEW_RELEASE_CHANNELS in lib/channel.mjs (a test checks it).
           KNOWN_CHANNELS: next
         run: |
+          if [ "$EVENT" = "pull_request_target" ]; then
+            echo "::error::Releases never publish from a pull_request_target run."
+            exit 1
+          fi
+          publish_dev=false
           case "$REF" in
             refs/heads/main)
               channel=""
@@ -144,16 +210,41 @@ jobs:
                 *) echo "::error::preview-role-arn does not look like a preview publish role (its name ends in -preview)."; exit 1 ;;
               esac
               ;;
+            refs/heads/*)
+              # A Dev build. The branch name is not printed here: the SDK
+              # checks it and prints it with refused characters escaped.
+              channel=dev
+              role="$DEV_ROLE_ARN"
+              if [ "$FORK" = "true" ]; then
+                echo "::notice::Dev publishing is off in a fork: the build is checked, not published."
+              elif [ -z "$role" ]; then
+                echo "::notice::This workflow passes no dev-role-arn (or passes ILLUSTRATA_DEV_PUBLISH_ROLE_ARN, which is empty), so the Dev build was checked but not published."
+              else
+                if [ "$role" = "$ROLE_ARN" ] || [ "$role" = "$PREVIEW_ROLE_ARN" ]; then
+                  echo "::error::dev-role-arn is the same as role-arn or preview-role-arn; Dev builds publish with the repository's separate Dev role."
+                  exit 1
+                fi
+                case "$role" in
+                  *-dev) ;;
+                  *) echo "::error::dev-role-arn does not look like a Dev publish role (its name ends in -dev)."; exit 1 ;;
+                esac
+                publish_dev=true
+              fi
+              ;;
             *)
-              echo "::error::Releases publish only from main or preview/<channel>; this run is on $REF."
+              echo "::error::Releases publish only from branches (main, preview/<channel> or any other branch for Dev builds); this run is on $REF."
               exit 1
               ;;
           esac
           if [ -z "$channel" ]; then
             echo "Publishing plain names from main (environment staging-candidates)."
+          elif [ "$channel" = "dev" ]; then
+            if [ "$publish_dev" = "true" ]; then echo "Publishing a Dev build of this branch (environment staging-dev)."; fi
           else
             echo "Publishing channel $channel names from $REF (environment staging-preview-screens)."
           fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "publish-dev=$publish_dev" >> "$GITHUB_OUTPUT"
 
   verify:
     name: Verify
@@ -161,6 +252,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # On a Dev branch a newer push cancels this job; elsewhere the group is
+    # this run's own, so nothing changes.
+    concurrency:
+      group: ${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-verify-{0}-{1}-{2}', github.workflow, github.ref, inputs.tool-dir) || format('illustrata-verify-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}
+      cancel-in-progress: ${{ needs.target.outputs.channel == 'dev' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -170,6 +266,12 @@ jobs:
           node-version: ${{ inputs.node-version }}
           cache: npm
       - run: npm ci --ignore-scripts
+      # The Dev branch rule (lib/channel.mjs), before any other check runs.
+      - name: Dev branch
+        if: needs.target.outputs.channel == 'dev'
+        env:
+          TOOL_DIR: ${{ inputs.tool-dir }}
+        run: npx --no-install illustrata-release validate --dir "$TOOL_DIR" --channel-from-ref
       - name: Repository checks (ci-command)
         env:
           CI_COMMAND: ${{ inputs.ci-command }}
@@ -181,10 +283,13 @@ jobs:
 
   build:
     name: Build release
-    needs: verify
+    needs: [target, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    concurrency:
+      group: ${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-build-{0}-{1}-{2}', github.workflow, github.ref, inputs.tool-dir) || format('illustrata-build-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}
+      cancel-in-progress: ${{ needs.target.outputs.channel == 'dev' }}
     outputs:
       artifact: ${{ steps.artifact.outputs.name }}
     steps:
@@ -207,11 +312,19 @@ jobs:
           TOOL_DIR: ${{ inputs.tool-dir }}
         run: npx --no-install illustrata-check styles --dir "$TOOL_DIR"
       # The channel comes from GITHUB_REF (the run's ref): none on main,
-      # <channel> on preview/<channel>.
+      # <channel> on preview/<channel>, dev (with the branch) on any other
+      # branch. merge-source adds mergedFrom on main only.
       - name: Build
         env:
           TOOL_DIR: ${{ inputs.tool-dir }}
-        run: npx --no-install illustrata-release build --dir "$TOOL_DIR" --require-publication --channel-from-ref
+          REF: ${{ github.ref }}
+          MERGE_SOURCE: ${{ inputs.merge-source }}
+        run: |
+          if [ "$MERGE_SOURCE" = "true" ] && [ "$REF" = "refs/heads/main" ]; then
+            npx --no-install illustrata-release build --dir "$TOOL_DIR" --require-publication --channel-from-ref --merge-source
+          else
+            npx --no-install illustrata-release build --dir "$TOOL_DIR" --require-publication --channel-from-ref
+          fi
       - name: Smoke test
         env:
           TOOL_DIR: ${{ inputs.tool-dir }}
@@ -305,6 +418,46 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ inputs.preview-role-arn }}
+          aws-region: ${{ inputs.aws-region }}
+      - name: Publish
+        env:
+          ILLUSTRATA_RELEASE_BUCKET: ${{ inputs.bucket }}
+        run: npx --no-install illustrata-release publish candidate
+
+  # A Dev build, published only when target found dev-role-arn. Queued per
+  # workflow, branch and tool, never cancelled once started, so an older
+  # build never lands after a newer one (a waiting publish may be replaced
+  # by a newer one).
+  publish-dev:
+    name: Publish Dev build to staging
+    needs: [target, build]
+    if: needs.target.outputs.channel == 'dev' && needs.target.outputs.publish-dev == 'true'
+    runs-on: ubuntu-latest
+    environment: staging-dev
+    concurrency:
+      group: illustrata-dev-publish-${{ github.workflow }}-${{ github.ref }}-${{ inputs.tool-dir }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+      # The publisher comes from the caller's lockfile. No install scripts run
+      # on a runner that is about to hold AWS credentials.
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: candidate
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ inputs.dev-role-arn }}
           aws-region: ${{ inputs.aws-region }}
       - name: Publish
         env:
