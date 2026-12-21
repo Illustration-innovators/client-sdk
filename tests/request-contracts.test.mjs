@@ -407,6 +407,14 @@ describe('runtime drift', () => {
 
 describe('an independently versioned engine screen', () => {
   const support = { definitionKey: 'fixture--myga', requestVersions: ['1.0','2.0','3.0'], responseVersions: ['1.0','2.0'] };
+  it('rejects declarations outside registrar limits before publishing', async () => {
+    const { engineDeclaration } = await import('../lib/engine-contracts.mjs');
+    const check = products => engineDeclaration(products, 'fixture', 'dev');
+    expect(() => check(Array.from({ length: 51 }, (_, i) => ({ ...support, definitionKey: 'fixture--p' + i })))).toThrow();
+    expect(() => check([{ ...support, definitionKey: 'fixture--' + 'a'.repeat(190) }])).toThrow();
+    for (const requestVersions of [['1234567.0'], Array.from({ length: 21 }, (_, i) => i + '.1')])
+      expect(() => check([{ ...support, requestVersions }])).toThrow();
+  });
   const config = (product = support) => JSON.stringify({ requestContracts: true, engineContracts: [product] });
   it('binds the product line to the release, blocks copied unsupported versions and keeps Legacy and rates usable', async () => {
     const { loadVerifiedRelease } = await import('../lib/publish.mjs');

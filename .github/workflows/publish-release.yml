@@ -389,6 +389,7 @@ jobs:
       - name: Publish
         env:
           ILLUSTRATA_RELEASE_BUCKET: ${{ inputs.bucket }}
+          ILLUSTRATA_PUBLICATION_BUCKET: ${{ github.event_name == 'push' && vars.ILLUSTRATA_PUBLICATION_BUCKET || '' }}
         run: npx --no-install illustrata-release publish candidate
 
   publish-preview:
@@ -462,4 +463,5 @@ jobs:
       - name: Publish
         env:
           ILLUSTRATA_RELEASE_BUCKET: ${{ inputs.bucket }}
+          ILLUSTRATA_PUBLICATION_BUCKET: ${{ github.event_name == 'push' && vars.ILLUSTRATA_PUBLICATION_BUCKET || '' }}
         run: npx --no-install illustrata-release publish candidate

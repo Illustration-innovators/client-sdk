@@ -341,8 +341,11 @@ describe('publish-release.yml', () => {
     expect(role(jobs.publish)).toBe('${{ inputs.role-arn }}');
     expect(role(jobs['publish-preview'])).toBe('${{ inputs.preview-role-arn }}');
     expect(role(jobs['publish-dev'])).toBe('${{ inputs.dev-role-arn }}');
+    for (const job of [jobs.publish, jobs['publish-dev']])
+      expect(job.steps.at(-1).env.ILLUSTRATA_PUBLICATION_BUCKET).toBe("${{ github.event_name == 'push' && vars.ILLUSTRATA_PUBLICATION_BUCKET || '' }}");
+    expect(JSON.stringify(jobs['publish-preview'])).not.toContain('ILLUSTRATA_PUBLICATION_BUCKET');
     // Otherwise the same steps.
-    const withoutRole = job => JSON.stringify(job.steps).replace(/inputs\.((preview|dev)-)?role-arn/, 'ROLE');
+    const withoutRole = job => JSON.stringify(job.steps, (key, value) => key === "ILLUSTRATA_PUBLICATION_BUCKET" ? undefined : value).replace(/inputs\.((preview|dev)-)?role-arn/, 'ROLE');
     expect(withoutRole(jobs['publish-preview'])).toBe(withoutRole(jobs.publish));
     expect(withoutRole(jobs['publish-dev'])).toBe(withoutRole(jobs.publish));
     // Only these three jobs hold credentials.
