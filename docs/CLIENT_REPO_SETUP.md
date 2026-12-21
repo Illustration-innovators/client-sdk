@@ -878,3 +878,27 @@ The record cannot select a build or approve it. A failed record write or
 read-back fails the publish step. The artifact can already exist. Check the
 reported ID and rerun the failed job while its commit is current. A new attempt
 has its own record. Never overwrite a record to resolve a conflict.
+
+### Declaring supported PDF contracts
+
+For a product-backed screen, set both options in its own `illustrata.config`.
+Use the plain definition key. The builder derives the Dev key for branch builds.
+
+```ts
+requestContracts: true,
+engineContracts: [{
+  definitionKey: 'example--annuity',
+  requestVersions: ['1.0', '2.0'],
+  responseVersions: ['1.0', '2.0'],
+}],
+```
+
+List only versions tested by this screen. The engine currently advertises
+one version for both directions. A normal engine call must supply its matching
+`contract` and support that version in both lists. Rates and Legacy retain
+their own input rules. The release binds the declaration into the widget and
+`assets/engine-contracts.json`. Changing it changes the release ID. Deploy
+platform support before publishing these releases. When upgrading an engine,
+release a screen supporting both versions first and retain the old version
+until rollback no longer needs it. Test representative results as well as
+version strings. Matching versions alone cannot detect a change in meaning.
