@@ -74,12 +74,15 @@
 # A repository without a preview channel leaves out the preview branch trigger
 # and preview-role-arn; one without Dev builds leaves out the Dev caller.
 #
-# On a Dev branch a newer push cancels an older run's verify and build jobs;
-# a publish job that has started is never cancelled, and Dev publishes queue
-# per workflow, branch and tool, so an older build never lands after a newer
-# one. Leave tools with a server module or a grandfathered name out of the
-# Dev caller: they cannot have Dev builds. Callers must not add
-# workflow-level cancel-in-progress. Refs, commit titles and other free text
+# On a Dev branch a newer push cancels an older push's verify and build jobs,
+# and a newer manual run an older manual run's. Neither cancels the other's: a
+# push run may be the one that reports its publication, which a manual run
+# never does. A publish job that has started is never cancelled. Dev publishes
+# queue per workflow, branch and tool, pushes and manual runs together, and
+# each one publishes only if its commit is still the head of its branch, so an
+# older commit's build never lands after a newer one's. Leave tools with a
+# server module or a grandfathered name out of the Dev caller: they cannot
+# have Dev builds. Callers must not add workflow-level cancel-in-progress. Refs, commit titles and other free text
 # reach shell steps only through env:, never as ${{ }} inside run:.
 #
 # A repository with several tools (tools/<tool>/) calls this once per tool,
@@ -252,10 +255,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    # On a Dev branch a newer push cancels this job; elsewhere the group is
-    # this run's own, so nothing changes.
+    # On a Dev branch a newer run started the same way (push or manual)
+    # cancels this job; the event in the group's name keeps a manual run from
+    # cancelling a push. Elsewhere the group is this run's own, so nothing
+    # changes.
     concurrency:
-      group: ${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-verify-{0}-{1}-{2}', github.workflow, github.ref, inputs.tool-dir) || format('illustrata-verify-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}
+      group: ${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-verify-{0}-{1}-{2}-{3}', github.event_name, github.workflow, github.ref, inputs.tool-dir) || format('illustrata-verify-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}
       cancel-in-progress: ${{ needs.target.outputs.channel == 'dev' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -288,7 +293,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: ${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-build-{0}-{1}-{2}', github.workflow, github.ref, inputs.tool-dir) || format('illustrata-build-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}
+      group: ${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-build-{0}-{1}-{2}-{3}', github.event_name, github.workflow, github.ref, inputs.tool-dir) || format('illustrata-build-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}
       cancel-in-progress: ${{ needs.target.outputs.channel == 'dev' }}
     outputs:
       artifact: ${{ steps.artifact.outputs.name }}
@@ -426,9 +431,11 @@ jobs:
         run: npx --no-install illustrata-release publish candidate
 
   # A Dev build, published only when target found dev-role-arn. Queued per
-  # workflow, branch and tool, never cancelled once started, so an older
-  # build never lands after a newer one (a waiting publish may be replaced
-  # by a newer one).
+  # workflow, branch and tool, pushes and manual runs together (no event in
+  # the group's name), and never cancelled once started. A waiting publish may
+  # be replaced by a newer one. The queue alone does not order commits: a
+  # manual run of an older commit is not cancelled by a newer push, so the
+  # first step, run once this job has its turn, stops an overtaken run.
   publish-dev:
     name: Publish Dev build to staging
     needs: [target, build]
@@ -442,25 +449,74 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # A run that a later push overtook, a re-run of an old run, or a run
+      # whose branch was deleted (on merge, say) publishes nothing and ends
+      # green with a notice. The repository is read first, so that a 404 for
+      # the branch means the branch is gone and not that the token cannot see
+      # the repository. Any other failure fails the job. Every later step runs
+      # only when this one says publish=true. No repository code runs here,
+      # and the branch is never printed: it may hold characters the logs must
+      # not show. The same script as the PDF toolkit's publish-dev.yml.
+      - name: Stop unless this commit is the head of its branch
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main | refs/heads/preview/*) echo "main and preview/** do not publish Dev builds." >&2; exit 1 ;;
+            refs/heads/*) branch="${GITHUB_REF#refs/heads/}" ;;
+            *) echo "Only a branch publishes a Dev build; this run is not for a branch." >&2; exit 1 ;;
+          esac
+          if ! gh api "repos/$GITHUB_REPOSITORY" --jq .id > /dev/null; then
+            echo "GitHub did not answer for this repository, so whether the branch still exists is unknown. Not publishing." >&2
+            exit 1
+          fi
+          encoded="$(jq -rn --arg b "$branch" '$b | @uri | gsub("%2F"; "/")')"
+          errors="$(mktemp)"
+          if head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$encoded" --jq .object.sha 2> "$errors")"; then
+            if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "GitHub's answer for the branch is not a commit. Not publishing." >&2
+              exit 1
+            fi
+          elif grep -q "(HTTP 404)" "$errors"; then
+            echo "::notice title=Dev build not published::This run's branch no longer exists (deleted, for example on merge). Nothing was published."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            echo "GitHub did not answer for the branch (not a 404), so whether it moved on is unknown. Not publishing." >&2
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice title=Dev build not published::This run is for $GITHUB_SHA, but its branch is now at $head. Nothing was published."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+      - if: steps.head.outputs.publish == 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - if: steps.head.outputs.publish == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
       # The publisher comes from the caller's lockfile. No install scripts run
       # on a runner that is about to hold AWS credentials.
-      - run: npm ci --ignore-scripts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - if: steps.head.outputs.publish == 'true'
+        run: npm ci --ignore-scripts
+      - if: steps.head.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.build.outputs.artifact }}
           path: candidate
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      - if: steps.head.outputs.publish == 'true'
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ inputs.dev-role-arn }}
           aws-region: ${{ inputs.aws-region }}
       - name: Publish
+        if: steps.head.outputs.publish == 'true'
         env:
           ILLUSTRATA_RELEASE_BUCKET: ${{ inputs.bucket }}
           ILLUSTRATA_PUBLICATION_BUCKET: ${{ github.event_name == 'push' && vars.ILLUSTRATA_PUBLICATION_BUCKET || '' }}

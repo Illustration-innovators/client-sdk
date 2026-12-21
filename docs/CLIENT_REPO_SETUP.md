@@ -567,10 +567,18 @@ Dev build: a tool with a server module (`api.entry`; Dev roles may not write
 those out of this file: their build fails on every branch with a message
 saying so. Do not add `paths:` filters, and do not add a workflow-level
 `concurrency` with `cancel-in-progress`: the reusable workflow already lets a
-newer push cancel an older run's verify and build jobs on the same branch and
-tool, never cancels a publish that has started, and queues publishes per
-workflow, branch and tool, so an older build is never published after a
-newer one (a queued publish may be replaced by a newer one). GitHub compares
+newer push cancel an older push's verify and build jobs on the same branch and
+tool, and a newer manual run an older manual run's. A manual run never cancels
+a push's verify and build jobs, nor a push a manual run's. A publish that has
+started is never cancelled. Publishes, from pushes and manual runs together,
+queue per workflow, branch and tool, and each first asks GitHub for the
+branch's head: a run whose commit is no longer the head, or whose branch was
+deleted, ends green with the notice "Dev build not published" and publishes
+nothing, so an older commit's build is never published after a newer one's.
+GitHub keeps one waiting publish per queue: a newer one, manual runs included,
+replaces it. A manual run reports no publication, so while a push's publish is
+waiting, do not start one; if it was replaced, re-run the push's run. GitHub
+compares
 concurrency group names without regard to letter case, so two branches whose
 names differ only in case (`Fix-x` and `fix-x`) share a group: a push to one
 can cancel the other's checks and build, and their publishes queue behind
