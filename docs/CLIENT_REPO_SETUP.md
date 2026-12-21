@@ -855,3 +855,10 @@ tool ("Illustration (Next)") with its own builds and selections.
   role (section 7); the repository gets the `staging-dev` environment and
   `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` (section 6) and the Dev caller
   (section 4).
+
+### Checking a Live build after a revert
+
+Read the publish job summary on main. A reused release keeps its original
+build number when available. Match the full release ID in the staging portal
+before selecting it. A newer upload may contain the change you reverted.
+Publishing alone leaves the current selection in place.

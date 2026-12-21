@@ -195,6 +195,34 @@ describe('a Dev build of the fixture', () => {
     expect(() => publishRelease({ releasesRoot: outs.other, bucket: BUCKET, expectedCommit: head, ref, aws: fakeS3().aws, log: () => {}, env: {} })).toThrow('was built for cover-page, but this run is on ledger-columns');
   });
 
+  it('reports the original Live build and release ID when a later push restores identical files', async () => {
+    const s3 = fakeS3();
+    const logs = [];
+    const summary = join(tempDir(), 'summary.md');
+    const publish = async (commit, number, versionStamp = true) => {
+      const outDir = tempDir();
+      await buildRelease({ root: FIXTURE, outDir, sourceCommit: commit, versionStamp, env: github(2000 + number, number), logLevel: 'silent' });
+      return publishRelease({ releasesRoot: outDir, bucket: BUCKET, expectedCommit: commit, ref: 'refs/heads/main', aws: s3.aws,
+        log: line => logs.push(line), env: { GITHUB_STEP_SUMMARY: summary } });
+    };
+    const a = await publish(head, 51);
+    expect(await publish(head, 51)).toEqual(a);
+    const b = await publish(head, 52, false);
+    expect(b.releaseId).not.toBe(a.releaseId);
+    const stored = new Map(s3.objects);
+    expect(await publish(later, 53)).toEqual(a);
+    expect(s3.objects).toEqual(stored);
+    expect(logs.at(-1)).toContain(`Reused ${a.embedType} release ${a.releaseId} (build 51)`);
+    const lines = readFileSync(summary, 'utf8').trim().split('\n');
+    expect(lines).toHaveLength(4);
+    expect(lines[2]).toContain(b.releaseId);
+    expect(lines[3]).toContain("Reused");
+    expect(lines[0]).toContain('Published');
+    expect(lines[1]).toContain('Reused');
+    expect(lines[3]).toContain(a.releaseId);
+    expect(lines[3]).not.toContain('build 53');
+  });
+
   it('publishes a new build, then a repeat push of the same branch publishes nothing new and says which build it matches', () => {
     const s3 = fakeS3();
     const summaryFile = join(tempDir(), 'summary.md');
