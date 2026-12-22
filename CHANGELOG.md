@@ -1,5 +1,19 @@
 # @illustrata/client-sdk
 
+## 0.9.0
+
+### Minor Changes
+
+- ce8783d: Optionally report verified component publications to a dedicated staging bucket.
+- ffe773e: Declare supported engine versions per screen and reject unsupported calculation calls before sending.
+
+### Patch Changes
+
+- 660ed43: A manual run of the Dev workflow no longer cancels a push's verify and build jobs on the same branch and tool: `publish-release.yml` keeps separate cancellation groups for pushes and manual runs. Dev publishes still share one queue, and the Dev publish job now publishes only when its commit is still the head of its branch; an overtaken run, or one whose branch was deleted, ends green with the notice "Dev build not published". `main` and `preview/<channel>` runs behave as before.
+- d78cb90: Show the stored release ID and original build number for reused Live screen builds.
+
+  Release note: a screen that sets `engineContracts` needs the platform's staging registrar and backend to know `assets/engine-contracts.json` first. Publish such a release only after the registrar is updated. Without `engineContracts` nothing new is needed.
+
 ## 0.8.0
 
 ### Minor Changes

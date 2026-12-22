@@ -538,7 +538,7 @@ permissions:
 jobs:
   dev-illustration:
     if: vars.ILLUSTRATA_PUBLISH_ENABLED == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/preview/')
-    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.8.0
+    uses: Illustration-innovators/client-sdk/.github/workflows/publish-release.yml@v0.9.0
     permissions:
       contents: read
       id-token: write
