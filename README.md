@@ -65,8 +65,9 @@ own Dev build to staging, without touching what is live:
    branch ledger-columns and pick build 41." The branch's newest build in
    the portal is then not your latest push, so pick the build it names.
    Push a change and you get a new build of the same branch. A
-   newer push cancels an older run's checks and build, never a publish that
-   has started.
+   newer push cancels an older push's checks and build, never a publish that
+   has started; a manual run never cancels a push's checks and build. A run
+   whose commit is no longer the branch's head publishes nothing.
 3. **Switch.** In the staging portal, open the client's Dev tool, press
    "Switch to branch…" and pick the branch. The screens (and the PDF
    products, when the repository has them) move to that branch's newest

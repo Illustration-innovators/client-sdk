@@ -35,6 +35,8 @@ export interface IllustrataConfig {
    * build loads (a tool's own `illustrata.config.ts` wins over the root's).
    */
   requestContracts?: boolean;
+  /** Plain product keys supported by this screen. Requires requestContracts. */
+  engineContracts?: Array<{ definitionKey: string; requestVersions: string[]; responseVersions: string[] }>;
   checks?: IllustrataChecksConfig;
   /**
    * Where the repository keeps its tools, shared code and contracts. Only

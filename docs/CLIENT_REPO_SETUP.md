@@ -567,10 +567,18 @@ Dev build: a tool with a server module (`api.entry`; Dev roles may not write
 those out of this file: their build fails on every branch with a message
 saying so. Do not add `paths:` filters, and do not add a workflow-level
 `concurrency` with `cancel-in-progress`: the reusable workflow already lets a
-newer push cancel an older run's verify and build jobs on the same branch and
-tool, never cancels a publish that has started, and queues publishes per
-workflow, branch and tool, so an older build is never published after a
-newer one (a queued publish may be replaced by a newer one). GitHub compares
+newer push cancel an older push's verify and build jobs on the same branch and
+tool, and a newer manual run an older manual run's. A manual run never cancels
+a push's verify and build jobs, nor a push a manual run's. A publish that has
+started is never cancelled. Publishes, from pushes and manual runs together,
+queue per workflow, branch and tool, and each first asks GitHub for the
+branch's head: a run whose commit is no longer the head, or whose branch was
+deleted, ends green with the notice "Dev build not published" and publishes
+nothing, so an older commit's build is never published after a newer one's.
+GitHub keeps one waiting publish per queue: a newer one, manual runs included,
+replaces it. A manual run reports no publication, so while a push's publish is
+waiting, do not start one; if it was replaced, re-run the push's run. GitHub
+compares
 concurrency group names without regard to letter case, so two branches whose
 names differ only in case (`Fix-x` and `fix-x`) share a group: a push to one
 can cancel the other's checks and build, and their publishes queue behind
@@ -855,3 +863,52 @@ tool ("Illustration (Next)") with its own builds and selections.
   role (section 7); the repository gets the `staging-dev` environment and
   `ILLUSTRATA_DEV_PUBLISH_ROLE_ARN` (section 6) and the Dev caller
   (section 4).
+
+### Checking a Live build after a revert
+
+Read the publish job summary on main. A reused release keeps its original
+build number when available. Match the full release ID in the staging portal
+before selecting it. A newer upload may contain the change you reverted.
+Publishing alone leaves the current selection in place.
+
+### Optional publication history
+
+The reusable workflows forward the caller repository variable `ILLUSTRATA_PUBLICATION_BUCKET` only on Live and Dev push publish steps. An empty or absent variable disables tracking. Upgrade both the workflow and the installed toolkit before enabling it.
+
+Set `ILLUSTRATA_PUBLICATION_BUCKET` on the GitHub Actions branch push publish
+step only after the platform team provisions the separate staging bucket,
+scoped role permissions and reader. Leave it unset for older workflows,
+preview channels, manual dispatches and local use. After read-back the publisher emits a GitHub notice with the component, release ID and reuse result for comparison with the stored record. Tracking requires the
+workflow and matching push identity from GitHub Actions.
+
+After verifying each component the publisher writes one version 1 record at
+`v1/<repository-id>/<live|dev>/<screen|pdf>/<release-name>/<run-id>/<attempt>.json`.
+This records the run and the stored release ID even when the bytes were reused.
+The record cannot select a build or approve it. A failed record write or
+read-back fails the publish step. The artifact can already exist. Check the
+reported ID and rerun the failed job while its commit is current. A new attempt
+has its own record. Never overwrite a record to resolve a conflict.
+
+### Declaring supported PDF contracts
+
+For a product-backed screen, set both options in its own `illustrata.config`.
+Use the plain definition key. The builder derives the Dev key for branch builds.
+
+```ts
+requestContracts: true,
+engineContracts: [{
+  definitionKey: 'example--annuity',
+  requestVersions: ['1.0', '2.0'],
+  responseVersions: ['1.0', '2.0'],
+}],
+```
+
+List only versions tested by this screen. The engine currently advertises
+one version for both directions. A normal engine call must supply its matching
+`contract` and support that version in both lists. Rates and Legacy retain
+their own input rules. The release binds the declaration into the widget and
+`assets/engine-contracts.json`. Changing it changes the release ID. Deploy
+platform support before publishing these releases. When upgrading an engine,
+release a screen supporting both versions first and retain the old version
+until rollback no longer needs it. Test representative results as well as
+version strings. Matching versions alone cannot detect a change in meaning.

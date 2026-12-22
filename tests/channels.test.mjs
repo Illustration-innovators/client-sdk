@@ -341,10 +341,15 @@ describe('publish-release.yml', () => {
     expect(role(jobs.publish)).toBe('${{ inputs.role-arn }}');
     expect(role(jobs['publish-preview'])).toBe('${{ inputs.preview-role-arn }}');
     expect(role(jobs['publish-dev'])).toBe('${{ inputs.dev-role-arn }}');
+    for (const job of [jobs.publish, jobs['publish-dev']])
+      expect(job.steps.at(-1).env.ILLUSTRATA_PUBLICATION_BUCKET).toBe("${{ github.event_name == 'push' && vars.ILLUSTRATA_PUBLICATION_BUCKET || '' }}");
+    expect(JSON.stringify(jobs['publish-preview'])).not.toContain('ILLUSTRATA_PUBLICATION_BUCKET');
     // Otherwise the same steps.
-    const withoutRole = job => JSON.stringify(job.steps).replace(/inputs\.((preview|dev)-)?role-arn/, 'ROLE');
+    const withoutRole = job => JSON.stringify(job.steps, (key, value) => key === "ILLUSTRATA_PUBLICATION_BUCKET" ? undefined : value).replace(/inputs\.((preview|dev)-)?role-arn/, 'ROLE');
     expect(withoutRole(jobs['publish-preview'])).toBe(withoutRole(jobs.publish));
-    expect(withoutRole(jobs['publish-dev'])).toBe(withoutRole(jobs.publish));
+    // The Dev job adds the head check, and a condition on it to every step.
+    const [, ...devSteps] = jobs['publish-dev'].steps;
+    expect(withoutRole({ steps: devSteps.map(({ if: _condition, ...step }) => step) })).toBe(withoutRole(jobs.publish));
     // Only these three jobs hold credentials.
     for (const [name, job] of Object.entries(jobs)) {
       if (!name.startsWith('publish')) expect(job.permissions?.['id-token'], name).toBeUndefined();
@@ -444,17 +449,90 @@ describe('publish-release.yml', () => {
     }
   });
 
-  it('verify and build may be cancelled by a newer push on a Dev branch only; no publish job can be', () => {
+  it('verify and build may be cancelled by a newer run of the same event on a Dev branch only; no publish job can be', () => {
     for (const name of ['verify', 'build']) {
       expect(jobs[name].concurrency['cancel-in-progress'], name).toBe("${{ needs.target.outputs.channel == 'dev' }}");
       const group = jobs[name].concurrency.group;
-      // Dev: one group per caller workflow, branch and tool. Elsewhere: this run's own group, so main and preview/next are unchanged.
-      expect(group, name).toBe(`\${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-${name}-{0}-{1}-{2}', github.workflow, github.ref, inputs.tool-dir) || format('illustrata-${name}-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}`);
+      // Dev: one group per event, caller workflow, branch and tool. Elsewhere: this run's own group, so main and preview/next are unchanged.
+      expect(group, name).toBe(`\${{ needs.target.outputs.channel == 'dev' && format('illustrata-dev-${name}-{0}-{1}-{2}-{3}', github.event_name, github.workflow, github.ref, inputs.tool-dir) || format('illustrata-${name}-{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.tool-dir) }}`);
     }
     for (const name of ['target', 'publish', 'publish-preview']) expect(jobs[name].concurrency, name).toBeUndefined();
     // Dev publishes queue per workflow, branch and tool; never cancelled.
     expect(jobs['publish-dev'].concurrency).toEqual({ group: 'illustrata-dev-publish-${{ github.workflow }}-${{ github.ref }}-${{ inputs.tool-dir }}', 'cancel-in-progress': false });
     expect(workflow.concurrency).toBeUndefined();
+  });
+
+  // A concurrency group as GitHub would name it, for one run.
+  const groupOf = (name, { event = 'push', ref = 'refs/heads/fix-x', channel = 'dev', tool = 'tools/a', runId = '1' } = {}) => {
+    const format = (template, ...values) => template.replace(/\{(\d+)\}/g, (_match, index) => values[index]);
+    const context = {
+      github: { event_name: event, workflow: 'Dev', ref, run_id: runId, run_attempt: '1' },
+      inputs: { 'tool-dir': tool }, needs: { target: { outputs: { channel } } }, format,
+    };
+    return jobs[name].concurrency.group.replace(/\$\{\{(.*?)\}\}/g, (_match, expression) =>
+      new Function(...Object.keys(context), `return ${expression.replaceAll('inputs.tool-dir', "inputs['tool-dir']")}`)(...Object.values(context)));
+  };
+
+  it('a manual run never cancels a push\'s verify or build; both share one publish queue', () => {
+    for (const name of ['verify', 'build']) {
+      expect(groupOf(name, { event: 'workflow_dispatch' }), name).not.toBe(groupOf(name));
+      for (const event of ['push', 'workflow_dispatch']) {
+        // A newer run started the same way still cancels the older one.
+        expect(groupOf(name, { event, runId: '2' }), name).toBe(groupOf(name, { event }));
+        for (const other of [{ ref: 'refs/heads/fix-y' }, { tool: 'tools/b' }]) expect(groupOf(name, { event, ...other }), name).not.toBe(groupOf(name, { event }));
+        // main and preview/next: each run has its own group.
+        for (const [ref, channel] of [[MAIN, ''], [NEXT, 'next']]) expect(groupOf(name, { event, ref, channel, runId: '2' }), name).not.toBe(groupOf(name, { event, ref, channel }));
+      }
+    }
+    expect(groupOf('publish-dev', { event: 'workflow_dispatch', runId: '2' })).toBe(groupOf('publish-dev'));
+  });
+
+  // The Dev publish job's head check, run with a stand-in gh. `repo` answers
+  // the repository call and `branch` the branch call: text, or an HTTP status.
+  const SHA = 'a'.repeat(40);
+  const OTHER = 'b'.repeat(40);
+  const headCheck = (GITHUB_REF, branch = SHA, repo = '12345') => {
+    const dir = tempDir();
+    const GITHUB_OUTPUT = join(dir, 'output');
+    const CALLS = join(dir, 'calls');
+    writeFileSync(GITHUB_OUTPUT, '');
+    writeFileSync(CALLS, '');
+    writeFileSync(join(dir, 'gh'), [
+      '#!/bin/bash',
+      'printf "%s\\n" "$2" >> "$CALLS"',
+      'case "$2" in */git/ref/heads/*) answer="$BRANCH" ;; *) answer="$REPO" ;; esac',
+      'case "$answer" in [0-9][0-9][0-9]) echo "gh: Failed (HTTP $answer)" >&2; exit 1 ;; *) echo "$answer" ;; esac',
+    ].join('\n') + '\n', { mode: 0o755 });
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', jobs['publish-dev'].steps[0].run], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: 'a-token', GITHUB_REPOSITORY: 'acme/acme-ui', GITHUB_SHA: SHA, GITHUB_REF, GITHUB_OUTPUT, CALLS, BRANCH: branch, REPO: repo } });
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr, output: readFileSync(GITHUB_OUTPUT, 'utf8'), calls: readFileSync(CALLS, 'utf8').split('\n').filter(Boolean) };
+  };
+
+  it('publish-dev checks its commit is the branch\'s head first; every later step, credentials included, waits for publish=true', () => {
+    const [head, ...later] = jobs['publish-dev'].steps;
+    expect(head).toMatchObject({ id: 'head', env: { GH_TOKEN: '${{ github.token }}' } });
+    expect(head.if).toBeUndefined();
+    for (const step of later) expect(step.if, step.name ?? step.uses ?? step.run).toBe("steps.head.outputs.publish == 'true'");
+    // The token reaches that one step only, and no failure is hidden.
+    expect(text.match(/github\.token/g)).toHaveLength(1);
+    expect(text).not.toMatch(/continue-on-error/);
+  });
+
+  it('head check: publishes at the branch\'s head only; an overtaken or deleted branch ends green with a notice that never prints the branch', () => {
+    expect(headCheck('refs/heads/feature/Äpfel#2')).toEqual({ status: 0, stdout: '', stderr: '', output: 'publish=true\n', calls: ['repos/acme/acme-ui', 'repos/acme/acme-ui/git/ref/heads/feature/%C3%84pfel%232'] });
+    const moved = headCheck('refs/heads/fix-x', OTHER);
+    expect(moved).toMatchObject({ status: 0, output: 'publish=false\n' });
+    expect(moved.stdout).toContain(`::notice title=Dev build not published::This run is for ${SHA}, but its branch is now at ${OTHER}. Nothing was published.\n`);
+    const gone = headCheck('refs/heads/fix-x', '404');
+    expect(gone).toMatchObject({ status: 0, output: 'publish=false\n' });
+    expect(gone.stdout).toContain('no longer exists');
+    for (const result of [moved, gone]) expect(result.stdout + result.stderr).not.toContain('fix-x');
+  });
+
+  it('head check: any other answer fails the job, and main, preview/** and non-branches are refused before asking GitHub', () => {
+    for (const [branch, repo] of [['500', undefined], ['403', undefined], ['', undefined], ['not a commit', undefined], ['404', '404'], [SHA, '500']]) {
+      expect(headCheck('refs/heads/fix-x', branch, repo), `${branch} ${repo}`).toMatchObject({ status: 1, output: '' });
+    }
+    for (const ref of [MAIN, NEXT, 'refs/tags/v1', 'refs/pull/1/merge', '']) expect(headCheck(ref), ref).toMatchObject({ status: 1, output: '', calls: [] });
   });
 
   it('checks the Dev branch rule first in verify, on Dev branches only', () => {

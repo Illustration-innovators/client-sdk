@@ -392,7 +392,7 @@ describe('runtime drift', () => {
     const runtime = join(SDK, 'src/runtime');
     cpSync(runtime, other, { recursive: true });
     rmSync(join(other, 'request-contracts.ts'));
-    expect([...OPT_IN_RUNTIME_MODULES]).toEqual(['request-contracts.ts']);
+    expect([...OPT_IN_RUNTIME_MODULES]).toEqual(['request-contracts.ts', 'engine-contracts.ts']);
     const result = checkRuntimeDrift(other);
     expect(result.differences).toEqual([]);
     expect(result.notes).toEqual(['only in the SDK (opt-in module, compiled in only when a tool\'s config asks for it): request-contracts.ts']);
@@ -402,5 +402,48 @@ describe('runtime drift', () => {
     // Any other missing file is still drift.
     rmSync(join(other, 'mount.ts'));
     expect(checkRuntimeDrift(other).differences).toContain('only in the SDK: mount.ts');
+  });
+});
+
+describe('an independently versioned engine screen', () => {
+  const support = { definitionKey: 'fixture--myga', requestVersions: ['1.0','2.0','3.0'], responseVersions: ['1.0','2.0'] };
+  it('rejects declarations outside registrar limits before publishing', async () => {
+    const { engineDeclaration } = await import('../lib/engine-contracts.mjs');
+    const check = products => engineDeclaration(products, 'fixture', 'dev');
+    expect(() => check(Array.from({ length: 51 }, (_, i) => ({ ...support, definitionKey: 'fixture--p' + i })))).toThrow();
+    expect(() => check([{ ...support, definitionKey: 'fixture--' + 'a'.repeat(190) }])).toThrow();
+    for (const requestVersions of [['1234567.0'], Array.from({ length: 21 }, (_, i) => i + '.1')])
+      expect(() => check([{ ...support, requestVersions }])).toThrow();
+  });
+  const config = (product = support) => JSON.stringify({ requestContracts: true, engineContracts: [product] });
+  it('binds the product line to the release, blocks copied unsupported versions and keeps Legacy and rates usable', async () => {
+    const { loadVerifiedRelease } = await import('../lib/publish.mjs');
+    const root = callerRepo('paired', config());
+    const saved = await build(root, { write: true });
+    const releases = join(root, 'dist/widget-releases');
+    expect(loadVerifiedRelease(releases, COMMIT).releaseId).toBe(saved.release.releaseId);
+    const dev = await build(root, { channel: 'dev', ref: 'refs/heads/topic', outDir: 'dev-out', write: true });
+    const devFiles = loadVerifiedRelease(join(root, 'dev-out'), COMMIT).extraFiles;
+    expect(JSON.parse(devFiles.find(f => f.path === 'assets/engine-contracts.json').bytes.toString()).products[0].definitionKey).toBe('fixture--dev--myga');
+    expect(dev.release.releaseId).not.toBe(saved.release.releaseId);
+    for (const contractVersion of ['1.0','2.0','3.0','4.0']) {
+      const contract = { definitionKey: support.definitionKey, contractVersion };
+      const engine = { ...ENGINE, requestContract: contract };
+      const call = { slug: engine.slug, inputs: {} };
+      const { requests, outcomes } = await run(saved.bytes, saved.release.embedType, 'hosted-tool', [engine, LEGACY], [
+        { ...call, options: { contract } }, call, { ...call, options: { endpoint: 'rates' } }, { ...call, slug: LEGACY.slug },
+      ]);
+      const allowed = ['1.0','2.0'].includes(contractVersion);
+      expect(requests).toHaveLength(allowed ? 3 : 2);
+      expect(Boolean(outcomes[0].error)).toBe(!allowed);
+      expect(outcomes[1].error.message).toContain('not sent');
+      expect(outcomes[2].error).toBeUndefined();
+      expect(outcomes[3].error).toBeUndefined();
+    }
+    writeFileSync(join(saved.directory, 'assets/engine-contracts.json'), '{}');
+    expect(() => loadVerifiedRelease(releases, COMMIT)).toThrow();
+  });
+  it('refuses a foreign definition key', async () => {
+    await expect(build(callerRepo('foreign', config({ ...support, definitionKey: 'different--myga' })))).rejects.toThrow('same client');
   });
 });
