@@ -354,6 +354,14 @@ describe('request contract setup check', () => {
     expect(requestContractError({ files: [join(SDK, 'src/products/index.ts')], requestContracts: false, productBacked: true, root: SDK })).toBe(null);
   });
 
+  it('skips node_modules and the SDK\'s own code by a POSIX or a Windows path', () => {
+    const sdkFile = join(SDK, 'src/products/index.ts');
+    const files = ['/repo/node_modules/x/index.js', 'C:/repo/node_modules/x/index.js', 'C:\\repo\\node_modules\\x\\index.js', sdkFile.replaceAll('\\', '/'), sdkFile.replaceAll('/', '\\')];
+    for (const file of files) {
+      expect(requestContractError({ files: [file], requestContracts: false, productBacked: true, read: () => 'requestContractOf(product);' }), file).toBe(null);
+    }
+  });
+
   it('the build refuses code that declares contracts without the option; only bundled code counts', async () => {
     const declaring = callerRepo('refuse-build', '{}', { 'src/engine.ts': 'export const contractOf = (product) => product.requestContract;\n' });
     write(declaring, 'src/index.ts', `${CALLER}export { contractOf } from "./engine";\n`);
