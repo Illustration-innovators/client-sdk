@@ -1,7 +1,7 @@
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildRelease } from '../lib/build.mjs';
+import { buildRelease, virtualEntry } from '../lib/build.mjs';
 import { loadVerifiedRelease, publishRelease } from '../lib/publish.mjs';
 import { smokeTestRelease } from '../lib/checks/smoke.mjs';
 import { screenshotRelease, screenshotName } from '../lib/checks/screenshots.mjs';
@@ -19,6 +19,17 @@ beforeAll(async () => {
 });
 
 describe('builder', () => {
+  it('finds its generated entry by a POSIX or a Windows path', () => {
+    const plugin = virtualEntry('generated code');
+    for (const id of ['/repo/__widget_entry__.js', 'C:\\repo\\__widget_entry__.js', 'C:/repo/__widget_entry__.js']) {
+      const resolved = plugin.resolveId(id);
+      expect(resolved, id).toBe('\0virtual:widget');
+      expect(plugin.load(resolved)).toBe('generated code');
+    }
+    expect(plugin.resolveId('C:\\repo\\src\\index.ts')).toBeUndefined();
+    expect(plugin.resolveId('C:\\repo\\not__widget_entry__.js')).toBeUndefined();
+  });
+
   it("compiles the repository's Tailwind setup into the bundle", () => {
     const code = built.bytes.toString('utf8');
     expect(code).toContain('.bg-fixture-accent');
