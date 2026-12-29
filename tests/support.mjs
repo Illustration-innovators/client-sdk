@@ -1,6 +1,7 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
@@ -11,6 +12,29 @@ export const COMMIT = 'a'.repeat(40);
 
 export function tempDir(prefix = 'illustrata-sdk-test-') {
   return mkdtempSync(join(tmpdir(), prefix));
+}
+
+const WINDOWS = process.platform === 'win32';
+
+/** Links the folder `path` to `target` (relative to the link). A junction on Windows, where a symbolic link needs extra rights. */
+export function linkFolder(target, path) {
+  if (WINDOWS) symlinkSync(resolve(dirname(path), target), path, 'junction');
+  else symlinkSync(target, path);
+}
+
+/** Git's own bash on Windows (it ships with git): a plain `bash` may be WSL's, which sees other paths. */
+function findBash() {
+  if (!WINDOWS) return 'bash';
+  const path = resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '../../../bin/bash.exe');
+  return existsSync(path) ? path : 'bash';
+}
+let bash;
+
+/** Runs a workflow step's script as Actions does, with only `env`; stand-in commands in `stubDir` come first on PATH. */
+export function runWorkflowScript(script, env, stubDir) {
+  bash ??= findBash();
+  const PATH = [stubDir, process.env.PATH].filter(Boolean).join(delimiter);
+  return spawnSync(bash, ['-eo', 'pipefail', '-c', script], { encoding: 'utf8', env: { PATH, ...env } });
 }
 
 export const fixtureProducts = [

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // illustrata-sdk upgrade <version> | sync
-import { execFileSync } from 'node:child_process';
 import { parseArgs, runCli } from '../lib/args.mjs';
 import { checkSync } from '../lib/checks/sync.mjs';
+import { runNpm } from '../lib/npm.mjs';
 import { SDK_NAME, SDK_VERSION } from '../lib/sdk.mjs';
 
 const USAGE = `illustrata-sdk ${SDK_VERSION}
@@ -20,9 +20,9 @@ runCli(async (argv) => {
     const { positionals } = parseArgs(rest);
     const version = positionals[0];
     if (!version || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('Give an exact version, for example: illustrata-sdk upgrade 0.2.0');
-    execFileSync('npm', ['install', '--save-dev', '--save-exact', `${SDK_NAME}@${version}`], { stdio: 'inherit' });
+    runNpm('npm', ['install', '--save-dev', '--save-exact', `${SDK_NAME}@${version}`], { stdio: 'inherit' });
     // Run the newly installed version's sync so it writes its own references.
-    execFileSync('npx', ['--no-install', 'illustrata-sdk', 'sync'], { stdio: 'inherit' });
+    runNpm('npx', ['--no-install', 'illustrata-sdk', 'sync'], { stdio: 'inherit' });
     return 0;
   }
 

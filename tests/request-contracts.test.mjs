@@ -5,7 +5,7 @@
 // byte-for-byte the 0.6.0 build, and a product without `requestContract` is
 // called with the same URL, body and headers either way.
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildRelease } from '../lib/build.mjs';
@@ -348,7 +348,7 @@ describe('request contract setup check', () => {
   it('reads a tool\'s shared and contracts folders, never node_modules or the SDK\'s own code', () => {
     const root = tool({ 'ui/q/src/index.ts': '', 'ui/shared/engine.ts': 'usesEngine(product);', 'contracts/x.ts': '', 'ui/q/node_modules/x/index.js': 'requestContractOf', 'pdf/myga/request.ts': 'requestContractOf' });
     const files = toolSourceFiles(root, 'ui/q', { sharedDir: 'ui/shared', contractsDir: 'contracts' });
-    expect(files.map(path => path.slice(root.length + 1))).toEqual(['ui/q/src/index.ts', 'ui/shared/engine.ts', 'contracts/x.ts'].sort());
+    expect(files.map(path => path.slice(root.length + 1).split(sep).join('/'))).toEqual(['ui/q/src/index.ts', 'ui/shared/engine.ts', 'contracts/x.ts'].sort());
     expect(requestContractError({ files, requestContracts: false, productBacked: true, root })).toMatch(/^ui\/shared\/engine.ts declares request contracts/);
     // A build's sources include the SDK's own files when a fixture imports it by path.
     expect(requestContractError({ files: [join(SDK, 'src/products/index.ts')], requestContracts: false, productBacked: true, root: SDK })).toBe(null);

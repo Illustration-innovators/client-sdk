@@ -270,6 +270,14 @@ describe('pattern helpers', () => {
   });
 });
 
+describe('CRLF workflows', () => {
+  it('reads a trigger and a tool-dir followed by a comment', () => {
+    const root = tempDir();
+    write(root, '.github/workflows/release.yml', `on:\n  push:\n    branches:\n      - main\n      - preview/** # channels\njobs:\n  release:\n    uses: ${PUBLISH_WORKFLOW}@v1.0.0\n    with:\n      tool-dir: tools/a # quotes\n`.replaceAll('\n', '\r\n'));
+    expect(previewChannelSetup(root).files).toMatchObject([{ preview: true, jobs: [{ job: 'release', toolDir: 'tools/a' }] }]);
+  });
+});
+
 describe('sync covers client-ci.yml', () => {
   it('flags and rewrites a stale client-ci.yml reference', () => {
     const root = multiToolRepo();

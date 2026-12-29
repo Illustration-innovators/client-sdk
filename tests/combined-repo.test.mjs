@@ -3,7 +3,7 @@
 // commands, and Tailwind source scoping. Every new setting is tested on its
 // default path (existing repositories unchanged) and on the new path.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildRelease } from '../lib/build.mjs';
@@ -14,7 +14,7 @@ import { checkConfigFiles, checkSources, sourceVerifier } from '../lib/checks/so
 import { checkStyles, stylesheetProblems } from '../lib/checks/styles.mjs';
 import { DEFAULT_REMOVAL_COMMANDS, removalCommands, removalCommandsFor } from '../lib/checks/removal.mjs';
 import { assertToolOutsideLayout, discoverTools, resolveTools } from '../lib/checks/tools.mjs';
-import { COMMIT, MULTI_TOOL_FIXTURE, SDK, tempDir } from './support.mjs';
+import { COMMIT, linkFolder, MULTI_TOOL_FIXTURE, SDK, tempDir } from './support.mjs';
 
 const COMBINED_FIXTURE = join(SDK, 'fixtures/combined-client');
 const CHECK = join(SDK, 'bin/illustrata-check.mjs');
@@ -453,9 +453,9 @@ describe('boundaries: what the static scanner sees', () => {
   });
 
   it('decides zones on real paths, so a link cannot relabel a folder', () => {
-    const viaShared = repo({ 'ui/q/src/index.ts': 'import { logic } from "../../shared/pdflink/myga/logic";' }, root => { mkdirSync(join(root, 'ui/shared'), { recursive: true }); symlinkSync('../../pdf', join(root, 'ui/shared/pdflink')); });
+    const viaShared = repo({ 'ui/q/src/index.ts': 'import { logic } from "../../shared/pdflink/myga/logic";' }, root => { mkdirSync(join(root, 'ui/shared'), { recursive: true }); linkFolder('../../pdf', join(root, 'ui/shared/pdflink')); });
     expect(short(viaShared)).toEqual(['ui/q/src/index.ts:1  root -> outside  (../../shared/pdflink/myga/logic)']);
-    const viaContracts = repo({ 'ui/q/src/index.ts': 'import { logic } from "../../../contracts/p/myga/logic";' }, root => { mkdirSync(join(root, 'contracts'), { recursive: true }); symlinkSync('../pdf', join(root, 'contracts/p')); });
+    const viaContracts = repo({ 'ui/q/src/index.ts': 'import { logic } from "../../../contracts/p/myga/logic";' }, root => { mkdirSync(join(root, 'contracts'), { recursive: true }); linkFolder('../pdf', join(root, 'contracts/p')); });
     expect(short(viaContracts)).toEqual(['ui/q/src/index.ts:1  root -> outside  (../../../contracts/p/myga/logic)']);
   });
 
@@ -485,7 +485,7 @@ describe('module-graph check on real builds', () => {
     write(root, 'pdf/myga/x.css', '.pdf-only { color: red }');
     write(root, 'pdf/package.json', JSON.stringify({ name: 'pdfpkg', type: 'module', main: './myga/logic.ts' }));
     mkdirSync(join(root, 'node_modules'), { recursive: true });
-    symlinkSync('../pdf', join(root, 'node_modules/pdfpkg'));
+    linkFolder('../pdf', join(root, 'node_modules/pdfpkg'));
     write(root, 'ui/shared/label.ts', 'import { CODES } from "../../contracts/myga";\nexport const label = CODES.join();');
     write(root, 'contracts/myga.ts', 'export const CODES = ["MYGA5"];');
     tool('ok', 'import { label } from "../../shared/label";\nimport { CODES } from "../../../contracts/myga";\nexport const used = [label, CODES];');
