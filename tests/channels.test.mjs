@@ -641,7 +641,7 @@ describe('documented callers', () => {
         // A manual run on main or preview/** publishes nothing.
         expect(job.if, file).toBe("vars.ILLUSTRATA_PUBLISH_ENABLED == 'true' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/preview/')");
         expect(job.with['preview-role-arn'], file).toBeUndefined();
-        expect(job.uses, file).toMatch(/@v0\.(8|9)\.\d+$|@v[1-9]/);
+        expect(job.uses, file).toMatch(/@v0\.(?:[89]|[1-9]\d+)\.\d+$|@v[1-9]/);
       }
       if (onDev) expect(doc.concurrency?.['cancel-in-progress'] ?? false, file).toBe(false);
     }
