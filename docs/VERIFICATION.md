@@ -3,6 +3,50 @@
 Evidence that this SDK reproduces the calculators repository's releases. Rerun
 after any change to `src/runtime` or `lib/build.mjs`.
 
+## 2026-12-29, server modules for product-backed tools (unreleased, after 0.9.0)
+
+**Change under test:** `lib/descriptor.mjs` accepts `api.entry` for
+`illustrata-products` tools and gains `serverModuleExportProblem`;
+`lib/build.mjs` applies it to the built server module. No file in `src/`
+changed, and the Vite settings of both builds are unchanged.
+
+**Method.** `npm pack` of `main` (`2720d3e`) and of this change. Each
+package's `buildRelease` built every calculator of calculators `5de245c`, and
+the four tools of the Knighthead client repository (`3514c38`) with the
+package installed in its `node_modules`, without and with the version stamp.
+Both builders also built the five fixture tools. All on Windows, in throwaway
+clones.
+
+| Sources | Result |
+| --- | --- |
+| Fixtures, `main` vs this change | 5 of 5 identical, plain and stamped, and equal to the pinned IDs |
+| calculators without `api`, `main` vs this change | 3 of 3 identical, plain and stamped |
+| calculators' Knighthead GLWB (`api`, product-backed) | refused by `main`; this change builds `a9530219…ac9d` |
+| calculators, their own builder vs this change | 4 of 4 identical, Knighthead GLWB and its server module included |
+| calculators, this change with `NODE_ENV=development` | 4 of 4 identical |
+| Knighthead client repository, `main` vs this change | 4 of 4 identical, plain and stamped |
+
+The calculators repository now holds four calculators; the others have moved.
+Its own builder does not run on Windows (the entry-path problem fixed here in
+PR 17), so its clone carried that one-line fix for this comparison.
+
+**A product-backed module in a client repository.** With
+`"api": { "entry": "src/api.js" }` added to `ui/glwb` in the clone,
+`illustrata-release build` lists `assets/server/api.mjs` in `release.json`;
+the module exports `contractVersion` 1, `calculate` and `productRequests`,
+names one product call, and throws from `calculate` without its answer.
+`illustrata-check release` passes, and a `dev` build is refused.
+
+**Runtime drift.** None (10 files); the two opt-in modules are noted.
+
+**Tests on Windows.** 11 tests and the setup of one suite (`module-graph check on real
+builds`, 13 tests skipped with it) fail on Windows, on `main` and with this
+change alike. The fixture ID that suite pins was checked in the fixture
+comparison above.
+
+**Not provable here:** publishing with a real role, registration, and the
+module running on the platform with live product answers.
+
 ## 2026-12-15, the Dev lane (0.8.0)
 
 **Change under test:** the `dev` channel (`lib/channel.mjs`), the branch
