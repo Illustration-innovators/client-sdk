@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculatorDescriptor, namespaceWarnings, publicationEnabled, serverModuleEntry, SERVER_MODULE_PATH } from '../lib/descriptor.mjs';
+import { calculatorDescriptor, namespaceWarnings, publicationEnabled, serverModuleEntry, serverModuleExportProblem, SERVER_MODULE_PATH } from '../lib/descriptor.mjs';
 import { buildMetadataFromGithub, createRelease, describeFiles, releaseIdFor, validateBuildMetadata, verifyExistingRelease } from '../lib/release.mjs';
 
 const manifest = {
@@ -46,10 +46,26 @@ describe('descriptor', () => {
     expect(namespaceWarnings({ ...manifest, embedType: 'acme-tool' })).toHaveLength(1);
   });
 
-  it('allows a server module entry only for standalone tools', () => {
-    expect(serverModuleEntry({ ...manifest, integration: { type: 'standalone' }, api: { entry: 'src/api.ts' } })).toBe('src/api.ts');
-    expect(() => serverModuleEntry({ ...manifest, api: { entry: 'src/api.ts' } })).toThrow(/standalone/);
-    expect(() => serverModuleEntry({ ...manifest, integration: { type: 'standalone' }, api: { entry: '../api.ts' } })).toThrow();
+  it('allows a server module entry for standalone and product-backed tools', () => {
+    const standalone = { ...manifest, integration: { type: 'standalone' } };
+    for (const tool of [standalone, manifest]) {
+      expect(serverModuleEntry(tool)).toBeUndefined();
+      expect(serverModuleEntry({ ...tool, api: { entry: 'src/api.ts' } })).toBe('src/api.ts');
+      for (const api of [null, [], {}, { entry: '../api.ts' }, { entry: 'src/nested/api.ts' }, { entry: 'src/api.ts', extra: true }]) {
+        expect(() => serverModuleEntry({ ...tool, api })).toThrow('Invalid calculator api entry');
+      }
+    }
+    // Source-manifest-only: it never changes the descriptor.
+    expect(calculatorDescriptor({ ...manifest, api: { entry: 'src/api.ts' } })).toEqual(calculatorDescriptor(manifest));
+  });
+
+  it('requires the exports the platform calls, and productRequests of a product-backed module', () => {
+    const standalone = { integration: { type: 'standalone' } };
+    expect(serverModuleExportProblem(standalone, ['calculate', 'contractVersion'])).toBeNull();
+    expect(serverModuleExportProblem(standalone, ['calculate'])).toBe('Calculator API module must export contractVersion');
+    expect(serverModuleExportProblem(standalone, [])).toBe('Calculator API module must export contractVersion, calculate');
+    expect(serverModuleExportProblem(manifest, ['calculate', 'contractVersion'])).toBe('Calculator API module must export productRequests');
+    expect(serverModuleExportProblem(manifest, ['calculate', 'contractVersion', 'productRequests', 'other'])).toBeNull();
   });
 });
 

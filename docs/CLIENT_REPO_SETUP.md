@@ -785,7 +785,7 @@ tool ("Illustration (Next)") with its own builds and selections.
   adds the channel label). The source manifest always keeps the plain name.
 - **Refused on a channel:** a grandfathered name without `<clientKey>--`, a
   tool name containing `--`, and a server module (`api.entry`,
-  `assets/server/*`).
+  `assets/server/*`; `HOST_CONTRACT.md`, "The server Calculator API module").
 - **Where the channel comes from.** Never implicitly. Without an option every
   command builds the plain name, on any branch, so CI and local runs behave
   as before. `--channel <name>` (on `illustrata-release validate` and

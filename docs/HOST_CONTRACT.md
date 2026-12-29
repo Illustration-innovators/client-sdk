@@ -217,6 +217,58 @@ them; they inherit into the shadow tree:
 Fonts are loaded by the host from Google Fonts. A UI must look right when none
 of these are set.
 
+## The server Calculator API module
+
+Optional. A tool may also answer the platform's Calculator API
+(`POST /api/calculators/:calculatorId`), which runs without a browser. Declare
+`"api": { "entry": "src/api.ts" }` in `calculator.manifest.json` (one file
+directly in `src/`, `.ts`, `.js` or `.mjs`). The release build bundles it as
+one self-contained ES module, `assets/server/api.mjs`, with no imports left,
+not even `node:` built-ins. Like every release file it is publicly readable,
+so it must hold nothing `widget.js` does not already expose. Preview and Dev
+builds refuse it: such a tool publishes from `main` only, and its publisher
+role must allow server modules.
+
+The platform runs the module in an isolated process with no environment, no
+file access and a timeout. The module interface, version 1:
+
+```js
+export const contractVersion = 1;
+
+/** preparedOn: ISO date (YYYY-MM-DD) for document dates; never read the clock. */
+export async function calculate(inputs, { preparedOn }) {
+  // invalid inputs:
+  //   return { ok: false, errors: [{ field: "age", message: "Enter an age from 40 to 85." }] };
+  return { ok: true, inputs: normalized, results, pdf: { fileName, bytes /* Uint8Array */ } }; // pdf optional
+}
+```
+
+A product-backed tool (`integration.type: "illustrata-products"`) must also
+export `productRequests`. The module gets no `runtime` and no credentials, so
+it names the product calls it needs, and the platform makes them:
+
+```js
+/** products: the embed's linked products, [{ slug, name }]. */
+export function productRequests(inputs, { preparedOn, products }) {
+  // invalid inputs: return { ok: false, errors }, before any product is called
+  return { ok: true, requests: [{ product: products[0].slug, endpoint: "calculation", inputs: { /* Spark inputs */ } }] };
+}
+
+/** productResponses: the answers, in the order requested. */
+export async function calculate(inputs, { preparedOn, products, productResponses }) { /* as above */ }
+```
+
+At most 4 requests, each naming a linked product, an endpoint role from the
+manifest's `endpointRoles` and at least one input. Each answer is the JSON that
+`runtime.calculate(slug, inputs, { endpoint })` gives the UI. A failed product
+call ends the API call with an error; `calculate` never runs without its
+answers. Products that answer from their PDF product are not supported here.
+
+The build refuses a module that lacks one of these exports. Keep inputs and
+results backward compatible (add optional fields only): other systems call
+this API. `contractVersion` is the version of this interface, not of the
+tool's inputs; the platform accepts only `1`.
+
 ## What the UI must not do
 
 - Call the platform directly, build platform URLs, or read, store or log
