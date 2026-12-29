@@ -3,7 +3,7 @@
 Evidence that this SDK reproduces the calculators repository's releases. Rerun
 after any change to `src/runtime` or `lib/build.mjs`.
 
-## 2026-12-29, server modules for product-backed tools (unreleased, after 0.9.0)
+## 2026-12-29, server modules for product-backed tools (0.10.0)
 
 **Change under test:** `lib/descriptor.mjs` accepts `api.entry` for
 `illustrata-products` tools and gains `serverModuleExportProblem`;

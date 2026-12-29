@@ -1,5 +1,17 @@
 # @illustrata/client-sdk
 
+## 0.10.0
+
+### Minor Changes
+
+- 87aa372: A product-backed tool (`integration.type: "illustrata-products"`) can publish a server Calculator API module (`"api": { "entry": "src/api.ts" }`), as a standalone tool already could. Its module also exports `productRequests`, which names the product calls it needs; the platform makes them and passes the answers to `calculate` (`docs/HOST_CONTRACT.md`, "The server Calculator API module"). The release build now refuses a module that does not export `contractVersion` and `calculate`, and, for a product-backed tool, `productRequests`; the platform already refused to run a module without the first two. Preview and Dev builds still refuse server modules. Tools without `api` build the same bytes as before, apart from the SDK version comment.
+
+  Release note: a product-backed module needs the platform's support for product calls in the Calculator API (illustrata_monorepo PR 1328) in each environment that serves it.
+
+### Patch Changes
+
+- c136f4a: Release builds work on Windows. The builder recognises its generated entry by a path with backslashes, so `illustrata-release build` and `illustrata-check release` no longer fail there with `Could not resolve entry module "__widget_entry__.js"`. The request-contract check skips `node_modules` and the SDK's own code by either kind of path, so on Windows it no longer refuses a tool that only imports `@illustrata/client-sdk/products`. Builds on macOS and Linux are unchanged.
+
 ## 0.9.0
 
 ### Minor Changes
