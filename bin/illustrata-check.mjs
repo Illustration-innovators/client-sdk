@@ -2,7 +2,7 @@
 // illustrata-check boundaries | removal | release | screenshots | tools | template-guard | doctor | sync | drift
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseArgs, runCli } from '../lib/args.mjs';
 import { loadIllustrataConfig, loadRepoLayout, resolveLayout } from '../lib/config.mjs';
@@ -18,6 +18,7 @@ import { requestContractError, requestContractWarnings, toolSourceFiles } from '
 import { doctorChecks, groupResults, onlineChecks } from '../lib/checks/doctor.mjs';
 import { assertToolOutsideLayout, discoverTools, removalMatrix, resolveTools, templateGuard, truthy } from '../lib/checks/tools.mjs';
 import { buildRelease } from '../lib/build.mjs';
+import { runNpm } from '../lib/npm.mjs';
 import { SDK_VERSION } from '../lib/sdk.mjs';
 import { resolveReleaseTarget } from '../lib/channel.mjs';
 
@@ -91,7 +92,7 @@ async function toolContext(root, dir) {
   if (dir !== undefined || layout.configured) assertToolOutsideLayout(relative(root, toolDir) || '.', layout);
   const fromTool = (path, fallback) => {
     if (dir === undefined) return path;
-    return relative(root, resolve(toolDir, path ?? fallback)) || '.';
+    return relative(root, resolve(toolDir, path ?? fallback)).split(sep).join('/') || '.';
   };
   return { toolDir, checks: loaded.config.checks ?? {}, layout, fromTool };
 }
@@ -268,7 +269,7 @@ runCli(async (argv) => {
     results.push(...await requestContractChecks(root, layout));
     if (configProblem) results.unshift({ status: 'missing', message: `illustrata.config could not be loaded: ${configProblem}` });
     if (flags.online) {
-      const run = (command, args, options = {}) => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, ...options });
+      const run = (command, args, options = {}) => (command === 'npm' ? runNpm : execFileSync)(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, ...options });
       results.push(...onlineChecks({ root, run }));
     }
     const groups = groupResults(results);

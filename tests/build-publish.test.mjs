@@ -1,5 +1,5 @@
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildRelease, virtualEntry } from '../lib/build.mjs';
 import { loadVerifiedRelease, publishRelease } from '../lib/publish.mjs';
@@ -80,7 +80,7 @@ describe('screenshots', () => {
   it.skipIf(!chromium)('saves a full-page PNG per product and width from real Chromium', async () => {
     const outDir = tempDir('illustrata-screens-');
     const result = await screenshotRelease({ directory: built.directory, outDir, products: fixtureProducts, widths: [390, 1024] });
-    expect(result.files.map(file => file.split('/').pop())).toEqual(['fixture-fia-390.png', 'fixture-fia-1024.png']);
+    expect(result.files.map(file => basename(file))).toEqual(['fixture-fia-390.png', 'fixture-fia-1024.png']);
     for (const file of result.files) expect(readFileSync(file).subarray(1, 4).toString()).toBe('PNG');
   }, 60_000);
   it('names files from the product, safely', () => {

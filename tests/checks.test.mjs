@@ -1,13 +1,16 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseArgs } from '../lib/args.mjs';
-import { checkBoundaries } from '../lib/checks/boundaries.mjs';
+import { checkBoundaries, realPath } from '../lib/checks/boundaries.mjs';
 import { DEFAULT_REMOVAL_COMMANDS, registryWithout, removalCommands } from '../lib/checks/removal.mjs';
 import { checkSync, SHARED_END, SHARED_START, sharedAgentsBlock } from '../lib/checks/sync.mjs';
-import { normalizeRuntimeSource } from '../lib/checks/drift.mjs';
+import { checkRuntimeDrift, normalizeRuntimeSource } from '../lib/checks/drift.mjs';
+import { checkConfigFiles, checkSources } from '../lib/checks/sources.mjs';
+import { stylesheetProblems } from '../lib/checks/styles.mjs';
 import { validateConfig } from '../lib/config.mjs';
+import { runNpm } from '../lib/npm.mjs';
 import { PUBLISH_WORKFLOW, SDK_VERSION } from '../lib/sdk.mjs';
 import { SDK, tempDir } from './support.mjs';
 
@@ -156,7 +159,54 @@ describe('removal', () => {
   });
 });
 
+describe('npm commands', () => {
+  it('starts npm, which is a .cmd file on Windows', () => {
+    expect(runNpm('npm', ['--version'], { encoding: 'utf8' }).trim()).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it('refuses an argument cmd.exe would interpret', () => {
+    for (const arg of ['1.0.0 & echo x', 'a|b', '%PATH%', 'a^b', '"a"', '']) expect(() => runNpm('npm', ['view', arg], {}, { platform: 'win32' }), arg).toThrow(/cannot be passed on Windows/);
+  });
+});
+
+describe('Windows paths', () => {
+  const layout = { sharedDir: 'ui/shared', contractsDir: 'contracts', configured: true };
+
+  it.runIf(process.platform === 'win32')('judges files by their long name in its stored case, however the repository was reached', () => {
+    const root = realPath(tempDir('illustrata-sdk-long-name-'));
+    for (const file of ['pdf/a.ts', 'helper.mjs', 'illustrata.config.mjs', 'ui/q/src/index.ts']) write(root, file, '');
+    const short = execSync(`for %I in ("${root}") do @echo %~sI`, { encoding: 'utf8' }).trim();
+    // Equal to `root` on a drive that keeps no short names; the other two still count.
+    for (const repoRoot of [root, root.toLowerCase(), short]) {
+      const options = { repoRoot, toolDir: join(repoRoot, 'ui/q'), layout };
+      expect(checkSources({ sources: [join(root, 'pdf/a.ts'), join(root, 'ui/q/src/index.ts')], ...options }), repoRoot).toEqual([expect.stringMatching(/^pdf\/a.ts {2}rule: /)]);
+      expect(checkConfigFiles({ configFiles: [join(root, 'helper.mjs'), join(root, 'illustrata.config.mjs')], configPaths: [join(repoRoot, 'illustrata.config.mjs')], ...options }), repoRoot).toEqual([]);
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('refuses a stylesheet path on another drive', () => {
+    const allowed = [{ path: 'C:\\repo\\ui\\q', label: 'ui/q/' }];
+    const problems = path => stylesheetProblems(`@source "${path}";`, 'C:\\repo\\ui\\q\\src\\a.css', allowed, 'C:\\repo');
+    expect(problems('Q:/other')).toHaveLength(1);
+    expect(problems('./parts')).toEqual([]);
+  });
+});
+
 describe('sync', () => {
+  it('accepts a CRLF checkout of AGENTS.md and keeps its line endings when it rewrites the section', () => {
+    const root = tempDir();
+    const crlf = text => text.replaceAll('\n', '\r\n');
+    const path = join(root, 'AGENTS.md');
+    write(root, 'AGENTS.md', crlf(`# Repo\n\n${sharedAgentsBlock()}\n`));
+    expect(checkSync({ root }).problems).toEqual([]);
+    const current = readFileSync(path, 'utf8');
+    for (const old of [`# Repo\n\n${SHARED_START}\nold text\n${SHARED_END}\n`, '# Repo\n']) {
+      write(root, 'AGENTS.md', crlf(old));
+      checkSync({ root, fix: true });
+      expect(readFileSync(path, 'utf8')).toBe(current);
+    }
+  });
+
   it('flags a workflow pinned to another SDK version and fixes it', () => {
     const root = tempDir();
     write(root, '.github/workflows/release.yml', `jobs:\n  release:\n    uses: ${PUBLISH_WORKFLOW}@v0.0.1\n`);
@@ -193,6 +243,15 @@ describe('sync', () => {
 });
 
 describe('drift normalization', () => {
+  it('does not report a CRLF checkout as drift', () => {
+    const copy = tempDir();
+    cpSync(join(SDK, 'src/runtime'), copy, { recursive: true });
+    for (const name of ['types.ts', 'mount.ts']) writeFileSync(join(copy, name), readFileSync(join(copy, name), 'utf8').replace(/\r?\n/g, '\r\n'));
+    expect(checkRuntimeDrift(copy).differences).toEqual([]);
+    writeFileSync(join(copy, 'types.ts'), 'changed');
+    expect(checkRuntimeDrift(copy).differences).toEqual(['differs: types.ts']);
+  });
+
   it('treats the two contract import locations as the same', () => {
     expect(normalizeRuntimeSource('import type { X } from "../../packages/calculator-contract/src/index";'))
       .toBe(normalizeRuntimeSource('import type { X } from "../contract/index";'));

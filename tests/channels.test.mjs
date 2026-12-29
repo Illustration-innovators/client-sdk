@@ -13,7 +13,7 @@ import {
   applyChannel, assertPublishableFromRef, assertReleaseChannel, channelFromRef, channelReleaseName,
   KNOWN_RELEASE_CHANNELS, parseChannelName, PREVIEW_RELEASE_CHANNELS, releaseNameChannel, resolveChannel, sourceNameProblem,
 } from '../lib/channel.mjs';
-import { COMMIT, FIXTURE, fakeS3, fixtureProducts, SDK, tempDir } from './support.mjs';
+import { COMMIT, FIXTURE, fakeS3, fixtureProducts, runWorkflowScript, SDK, tempDir } from './support.mjs';
 
 const MAIN = 'refs/heads/main';
 const NEXT = 'refs/heads/preview/next';
@@ -326,7 +326,7 @@ describe('publish-release.yml', () => {
     expect(build.env).toEqual({ TOOL_DIR: '${{ inputs.tool-dir }}', REF: '${{ github.ref }}', MERGE_SOURCE: '${{ inputs.merge-source }}' });
     const stubDir = tempDir();
     writeFileSync(join(stubDir, 'npx'), '#!/bin/sh\necho "npx $*"\n', { mode: 0o755 });
-    const run = (REF, MERGE_SOURCE) => spawnSync('bash', ['-eo', 'pipefail', '-c', build.run], { encoding: 'utf8', env: { PATH: `${stubDir}:${process.env.PATH}`, TOOL_DIR: 'tools/a', REF, MERGE_SOURCE } }).stdout.trim();
+    const run = (REF, MERGE_SOURCE) => runWorkflowScript(build.run, { TOOL_DIR: 'tools/a', REF, MERGE_SOURCE }, stubDir).stdout.trim();
     const plain = 'npx --no-install illustrata-release build --dir tools/a --require-publication --channel-from-ref';
     // Exactly the 0.7.0 command unless merge-source is on and the run is on main.
     for (const [ref, merge] of [[MAIN, 'false'], [NEXT, 'false'], [NEXT, 'true'], ['refs/heads/fix-x', 'true'], ['refs/heads/fix-x', 'false']]) expect(run(ref, merge), `${ref} ${merge}`).toBe(plain);
@@ -365,7 +365,7 @@ describe('publish-release.yml', () => {
   const target = (REF, ROLE_ARN = ROLE, PREVIEW_ROLE_ARN = PREVIEW_ROLE, DEV_ROLE_ARN = '', extra = {}) => {
     const GITHUB_OUTPUT = join(tempDir(), 'output');
     writeFileSync(GITHUB_OUTPUT, '');
-    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, REF, ROLE_ARN, PREVIEW_ROLE_ARN, DEV_ROLE_ARN, EVENT: 'push', FORK: 'false', GITHUB_OUTPUT, KNOWN_CHANNELS: jobs.target.steps[0].env.KNOWN_CHANNELS, ...extra } });
+    const result = runWorkflowScript(script, { REF, ROLE_ARN, PREVIEW_ROLE_ARN, DEV_ROLE_ARN, EVENT: 'push', FORK: 'false', GITHUB_OUTPUT, KNOWN_CHANNELS: jobs.target.steps[0].env.KNOWN_CHANNELS, ...extra });
     return { ...result, outputs: Object.fromEntries(readFileSync(GITHUB_OUTPUT, 'utf8').split('\n').filter(Boolean).map(line => line.split('='))) };
   };
 
@@ -491,6 +491,19 @@ describe('publish-release.yml', () => {
   // the repository call and `branch` the branch call: text, or an HTTP status.
   const SHA = 'a'.repeat(40);
   const OTHER = 'b'.repeat(40);
+  // The job runs on Linux, whose runners have jq. Windows may have none (Git
+  // for Windows ships none) or one that prints CRLF, so there a stand-in
+  // answers exactly the one filter the script uses and refuses any other.
+  const windowsJq = dir => {
+    if (process.platform !== 'win32') return {};
+    const JQ = join(dir, 'jq.mjs');
+    writeFileSync(JQ, `const [flags, arg, name, value, filter] = process.argv.slice(2);
+if (flags !== '-rn' || arg !== '--arg' || name !== 'b' || filter !== '$b | @uri | gsub("%2F"; "/")') { console.error('jq stand-in: unexpected arguments'); process.exit(3); }
+console.log(encodeURIComponent(value).replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase()).replaceAll('%2F', '/'));
+`);
+    writeFileSync(join(dir, 'jq'), '#!/bin/sh\nMSYS2_ARG_CONV_EXCL="*" exec "$NODE" "$JQ" "$@"\n', { mode: 0o755 });
+    return { NODE: process.execPath, JQ };
+  };
   const headCheck = (GITHUB_REF, branch = SHA, repo = '12345') => {
     const dir = tempDir();
     const GITHUB_OUTPUT = join(dir, 'output');
@@ -503,7 +516,7 @@ describe('publish-release.yml', () => {
       'case "$2" in */git/ref/heads/*) answer="$BRANCH" ;; *) answer="$REPO" ;; esac',
       'case "$answer" in [0-9][0-9][0-9]) echo "gh: Failed (HTTP $answer)" >&2; exit 1 ;; *) echo "$answer" ;; esac',
     ].join('\n') + '\n', { mode: 0o755 });
-    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', jobs['publish-dev'].steps[0].run], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GH_TOKEN: 'a-token', GITHUB_REPOSITORY: 'acme/acme-ui', GITHUB_SHA: SHA, GITHUB_REF, GITHUB_OUTPUT, CALLS, BRANCH: branch, REPO: repo } });
+    const result = runWorkflowScript(jobs['publish-dev'].steps[0].run, { GH_TOKEN: 'a-token', GITHUB_REPOSITORY: 'acme/acme-ui', GITHUB_SHA: SHA, GITHUB_REF, GITHUB_OUTPUT, CALLS, BRANCH: branch, REPO: repo, ...windowsJq(dir) }, dir);
     return { status: result.status, stdout: result.stdout, stderr: result.stderr, output: readFileSync(GITHUB_OUTPUT, 'utf8'), calls: readFileSync(CALLS, 'utf8').split('\n').filter(Boolean) };
   };
 
@@ -694,7 +707,7 @@ describe('client-ci.yml preview channel build', () => {
   const runStep = env => {
     const log = join(tempDir(), 'npx.log');
     writeFileSync(log, '');
-    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', step.run], { encoding: 'utf8', env: { PATH: `${stubDir}:${process.env.PATH}`, NPX_LOG: log, TOOL_DIR: 'ui/illustration', BASE_REF: '', ...env } });
+    const result = runWorkflowScript(step.run, { NPX_LOG: log, TOOL_DIR: 'ui/illustration', BASE_REF: '', ...env }, stubDir);
     return { ...result, calls: readFileSync(log, 'utf8').split('\n').filter(Boolean) };
   };
 
